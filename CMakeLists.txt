@@ -25,6 +25,7 @@ find_package(ament_cmake REQUIRED)
 # uncomment the following section in order to fill in
 # further dependencies manually.
 set(THIS_PACKAGE_INCLUDE_DEPENDS
+  sensor_msgs
   geometry_msgs
   std_msgs
   rclcpp
@@ -34,6 +35,8 @@ set(THIS_PACKAGE_INCLUDE_DEPENDS
 foreach(Dependency IN ITEMS ${THIS_PACKAGE_INCLUDE_DEPENDS})
   find_package(${Dependency} REQUIRED)
 endforeach()
+
+#1st executable
 
 add_executable(ruka_cv src/ruka_cv.cpp)
 
@@ -54,11 +57,36 @@ ament_target_dependencies(
   ${THIS_PACKAGE_INCLUDE_DEPENDS}
 )
 
-
 target_compile_features(ruka_cv PUBLIC c_std_99 cxx_std_17)  # Require C99 and C++17
 
 install(TARGETS ruka_cv
   DESTINATION lib/${PROJECT_NAME})
+
+#2nd executable
+
+# add_executable(ruka_cv_wa src/ruka_cv_wa.cpp)
+
+# target_include_directories(ruka_cv_wa PUBLIC
+# ${CYPHAL_DIR}
+# ${COMMON_LIBS_DIR}
+# #$<BUILD_INTERFACE:${PROJECT_SOURCE_DIR}/include
+# )
+
+# target_include_directories(ruka_cv_wa PUBLIC
+#   $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+#   $<INSTALL_INTERFACE:include>)
+
+# ament_target_dependencies(
+#   ruka_cv_wa PUBLIC
+#   ${THIS_PACKAGE_INCLUDE_DEPENDS}
+# )
+
+# target_compile_features(ruka_cv_wa PUBLIC c_std_99 cxx_std_17)  # Require C99 and C++17
+
+# install(TARGETS ruka_cv_wa
+#   DESTINATION lib/${PROJECT_NAME})
+
+
 
 if(BUILD_TESTING)
   find_package(ament_lint_auto REQUIRED)

@@ -1,0 +1,46 @@
+  // float KpV = 0.0;
+
+  // float V_x = KpV*(j_pos[4] - A_x);
+  // float V_y = KpV*(j_pos[5] - A_y);
+
+  //std::cout<<"V_x: "<<V_x<<"  V_y: "<<V_y<<std::endl;
+
+  //Робастные ограничения
+  if (A_x > 0.5)
+  {
+    A_x = 0.5;
+    send_JS(4, A_y, 0.0, 0.0);
+    send_JS(5, A_x, 0.0, 0.0);
+    return;
+  }
+  else if(A_x < -0.5)
+  {
+    A_x = -0.5;
+    send_JS(4, A_y, 0.0, 0.0);
+    send_JS(5, A_x, 0.0, 0.0);
+    return;
+  }
+
+  if (A_y > 0.5)
+  {
+    A_y = 0.5;
+    send_JS(4, A_y, 0.0, 0.0);
+    send_JS(5, A_x, 0.0, 0.0);
+    return;
+  }
+  else if(A_y < -0.5)
+  {
+    A_y = -0.5;
+    send_JS(4, U_x, 0.0, 0.0);
+    send_JS(5, U_y, 0.0, 0.0);
+    return;
+  }
+  // off
+
+
+  std::cout<<"A_x: "<< A_x<<"  A_y: "<< A_y<<std::endl;
+  std::cout<<"J_cur_x: "<<j_pos[5]<<"  J_cur_y: "<<j_pos[4]<<std::endl;
+  send_JS(4, A_y, 0.0, 0.0);
+  send_JS(5, A_x, 0.0, 0.0);
+  prev_x = x;
+  prev_y = y;

@@ -63,11 +63,17 @@ static float j_pos[6] = {0.0};
 static float j_vel[6] = {0.0};
 static float j_eff[6] = {0.0};
 
+static int X_center = 250;
+static int Y_center = 450;
+
 static int ball_x = 0;
 static int ball_y = 0;
 
 static float plat_x = 0.0;
 static float plat_y = 0.0;
+
+static float U_x = 0.0;
+static float U_y = 0.0;
 
 static float prev_x = 0.0;
 static float prev_y = 0.0;
@@ -113,8 +119,6 @@ void send_JS(CanardNodeID node_id, float pos, float vel, float eff) {
 	);
 }
 
-
-
 void cv_cb(const geometry_msgs::msg::Point &p)
 {
   ball_y = p.x;
@@ -122,6 +126,13 @@ void cv_cb(const geometry_msgs::msg::Point &p)
   plat_x = j_pos[5];
   plat_y = j_pos[4];
   controller_flag = 1;
+};
+
+
+void xy_cb(const geometry_msgs::msg::Point &gt)
+{
+  X_center = gt.x;
+  Y_center = gt.y;
 };
 
 void controller(int x, int y, float plat_x, float plat_y)
@@ -134,17 +145,22 @@ void controller(int x, int y, float plat_x, float plat_y)
 
 
   float Kp = 0.0002;
-  float Kd = 0.1;
-  float Ki_x = 0.000002;
-  float Ki_y = 0.000002;
-  int Ti = 20;
+  float Kd = 0.001;
+  float Ki_x = 0.000006;
+  float Ki_y = 0.000006;
+  int Ti = 80;
+  float I_lim_max = 0.1;
+  float I_lim_min = -0.1;
+
+  float U_lim_max = 1.0;
+  float U_lim_min = -1.0;
+  float Angle_lim = 1.0;
+
 
   int X_zero = 10;
   int Y_zero = 80;
   int X_lim = 450;
   int Y_lim = 540;
-  int X_center = 250;
-  int Y_center = 450;
 
   V_ball_x = x - prev_x;
   V_ball_y = y - prev_y;
@@ -169,36 +185,49 @@ void controller(int x, int y, float plat_x, float plat_y)
 
   I_of_div_x = std::accumulate(arr_of_div_x.begin(), arr_of_div_x.end(),0);
   I_of_div_y = std::accumulate(arr_of_div_y.begin(), arr_of_div_y.end(),0);
-  std::cout<<"I_of_div_x: "<<I_of_div_x<<"  I_of_div_y: "<<I_of_div_y<<std::endl;
-  float U_x = -(Kp*(x - X_center) + Kd*V_ball_x + I_of_div_x*Ki_x); //тут "-" т.к. направление угловой скорости мотора - отрицательное по оси Y платформы
-  float U_y = Kp*(y - Y_center) + Kd*V_ball_y + I_of_div_y*Ki_y;
 
-  //Робастные ограничения
-  if (U_x > 0.5)
-  {
-    U_x = 0.5;
-  }
-  else if(U_x < -0.5)
-  {
-    U_x = -0.5;
-  }
+  float Ix = I_of_div_x*Ki_x;
+  float Iy = I_of_div_y*Ki_y;
 
-  if (U_y > 0.5)
-  {
-    U_y = 0.5;
-  }
-  else if(U_y < -0.5)
-  {
-    U_y = -0.5;
-  }
-  // off
+  //ограничения на I-компоненту
+  Ix = std::clamp(Ix, I_lim_min, I_lim_max);
 
+  std::cout<<"Ix: "<<Ix<<"  Iy: "<<Iy<<std::endl;
 
-  std::cout<<"U_x: "<< U_x<<"  U_y: "<< U_y<<std::endl;
-  send_JS(4, U_x, 0.0, 0.0);
-  send_JS(5, U_y, 0.0, 0.0);
+  //Интегрируем значение скорости, поэтому +=, а не просто =
+  U_x += -(Kp*(x - X_center) + Kd*V_ball_x + Ix); //тут "-" т.к. направление угловой скорости мотора - отрицательное по оси Y платформы
+  U_y += Kp*(y - Y_center) + Kd*V_ball_y + Iy;
+
+  //Ограничения на управления
+  U_x = std::clamp(U_x, U_lim_min, U_lim_max);
+  U_y = std::clamp(U_y, U_lim_min, U_lim_max);
+
+  //Ограничения на углы
+  if(plat_x > Angle_lim)
+  {
+    send_JS(4, Angle_lim, 0.2, 0.0); //X
+  }
+  else if(plat_x < Angle_lim)
+  {
+    send_JS(4, -Angle_lim, 0.2, 0.0); //X
+  }
+  else if(plat_y > Angle_lim)
+  {
+    send_JS(5, Angle_lim, 0.2, 0.0); //Y
+  }
+  else if(plat_y < Angle_lim)
+  {
+    send_JS(5, -Angle_lim, 0.2, 0.0); //Y
+  }
+  else
+  {
+    //Засовываем расчитанное управление в угловое ускорение
+    send_JS(4, 0.0, 0.0, U_x); //X
+    send_JS(5, 0.0, 0.0, U_y); //Y
+  }
   prev_x = x;
   prev_y = y;
+  std::cout<<"U_x: "<< U_x<<"  U_y: "<< U_y<<std::endl;
 }
 
 
@@ -207,10 +236,17 @@ int main(int argc, char ** argv)
   (void) argc;
   (void) argv;
 
+  // if (argc < 3)
+  // {
+  //   X_center = std::atoi(argv[1]);
+  //   Y_center = std::atoi(argv[2]);
+  // }
+
   rclcpp::init(argc, argv);
 
   auto node = std::make_shared<rclcpp::Node>("my_node");
   auto sub = node->create_subscription<geometry_msgs::msg::Point>("/ball_center", 10, cv_cb);
+  auto sub_xy = node->create_subscription<geometry_msgs::msg::Point>("/goto_x_y", 10, xy_cb);
   auto twist_pub = node->create_publisher<geometry_msgs::msg::Twist>("/ball_twist", 10);
   auto js_pub = node->create_publisher<sensor_msgs::msg::JointState>("/joint_state", 10);
 
@@ -235,8 +271,8 @@ int main(int argc, char ** argv)
       controller(ball_x, ball_y, plat_x, plat_y);
       controller_flag = 0;
 
-      js.name = {"4","5"};
-      js.position = {j_pos[3], j_pos[4]};
+      js.name = {"x_4","y_5"};
+      js.position = {plat_x, plat_y};
       js.velocity = {0.0,0.0};
       js.effort = {0.0,0.0};
 
