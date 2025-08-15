@@ -63,8 +63,8 @@ static float j_pos[6] = {0.0};
 static float j_vel[6] = {0.0};
 static float j_eff[6] = {0.0};
 
-static int X_center = 250;
-static int Y_center = 450;
+static int X_center = 220;
+static int Y_center = 350;
 
 static int ball_x = 0;
 static int ball_y = 0;
@@ -123,8 +123,6 @@ void cv_cb(const geometry_msgs::msg::Point &p)
 {
   ball_y = p.x;
   ball_x = p.y;
-  plat_x = j_pos[5];
-  plat_y = j_pos[4];
   controller_flag = 1;
 };
 
@@ -144,17 +142,17 @@ void controller(int x, int y, float plat_x, float plat_y)
 // Y - управляется 4м джоинтом, поворот 6-го джоинта положительный по правилу правой руки если Z ориентировать наружу смотря на руку
 
 
-  float Kp = 0.0002;
-  float Kd = 0.001;
-  float Ki_x = 0.000006;
-  float Ki_y = 0.000006;
+  float Kp = 0.0004;
+  float Kd = 0.0;
+  float Ki_x = 0.00000006;
+  float Ki_y = 0.00000006;
   int Ti = 80;
-  float I_lim_max = 0.1;
-  float I_lim_min = -0.1;
+  float I_lim_max = 0.001;
+  float I_lim_min = -0.001;
 
   float U_lim_max = 1.0;
   float U_lim_min = -1.0;
-  float Angle_lim = 1.0;
+  float Angle_lim = 0.2;
 
 
   int X_zero = 10;
@@ -166,7 +164,7 @@ void controller(int x, int y, float plat_x, float plat_y)
   V_ball_y = y - prev_y;
 
   std::cout<<"x: "<<x<<"  y: "<<y<<std::endl;
-  std::cout<<"V_x: "<<V_ball_x<<"  V_y: "<<V_ball_y<<std::endl;
+  //std::cout<<"V_x: "<<V_ball_x<<"  V_y: "<<V_ball_y<<std::endl;
   
   arr_of_div_x.push_back(x - X_center);
   if (arr_of_div_x.size() > Ti)
@@ -192,42 +190,59 @@ void controller(int x, int y, float plat_x, float plat_y)
   //ограничения на I-компоненту
   Ix = std::clamp(Ix, I_lim_min, I_lim_max);
 
-  std::cout<<"Ix: "<<Ix<<"  Iy: "<<Iy<<std::endl;
+  //std::cout<<"Ix: "<<Ix<<"  Iy: "<<Iy<<std::endl;
 
   //Интегрируем значение скорости, поэтому +=, а не просто =
-  U_x += -(Kp*(x - X_center) + Kd*V_ball_x + Ix); //тут "-" т.к. направление угловой скорости мотора - отрицательное по оси Y платформы
-  U_y += Kp*(y - Y_center) + Kd*V_ball_y + Iy;
+  U_x = -(Kp*(x - X_center) + Kd*V_ball_x + Ix); //тут "-" т.к. направление угловой скорости мотора - отрицательное по оси Y платформы
+  U_y = Kp*(y - Y_center) + Kd*V_ball_y + Iy;
 
   //Ограничения на управления
   U_x = std::clamp(U_x, U_lim_min, U_lim_max);
   U_y = std::clamp(U_y, U_lim_min, U_lim_max);
 
-  //Ограничения на углы
-  if(plat_x > Angle_lim)
-  {
-    send_JS(4, Angle_lim, 0.2, 0.0); //X
-  }
-  else if(plat_x < Angle_lim)
-  {
-    send_JS(4, -Angle_lim, 0.2, 0.0); //X
-  }
-  else if(plat_y > Angle_lim)
-  {
-    send_JS(5, Angle_lim, 0.2, 0.0); //Y
-  }
-  else if(plat_y < Angle_lim)
-  {
-    send_JS(5, -Angle_lim, 0.2, 0.0); //Y
-  }
-  else
-  {
-    //Засовываем расчитанное управление в угловое ускорение
-    send_JS(4, 0.0, 0.0, U_x); //X
-    send_JS(5, 0.0, 0.0, U_y); //Y
-  }
   prev_x = x;
   prev_y = y;
+  
+
+
+  float angle_to_send_4 = 0.0;
+  float angle_to_send_5 = 0.0;
+  //Ограничения на углы
+
+  //Берем текущия значения углов
+  plat_x = j_pos[4];
+  plat_y = j_pos[3];
+
+  if(plat_x > Angle_lim)
+  {
+    angle_to_send_4 = Angle_lim; //X
+    U_x = 0.0;
+    U_y = 0.0;
+  }
+  if(plat_x < -Angle_lim)
+  {
+    angle_to_send_4 = -Angle_lim;
+    U_x = 0.0;
+    U_y = 0.0;
+  }
+  if(plat_y > Angle_lim)
+  {
+    angle_to_send_5 = Angle_lim;
+    U_x = 0.0;
+    U_y = 0.0;
+  }
+  if(plat_y < -Angle_lim)
+  {
+    angle_to_send_5 = -Angle_lim;
+    U_x = 0.0;
+    U_y = 0.0;
+  }
+  std::cout<<"A_y(4): "<< angle_to_send_4<<"  A_x(5): "<< angle_to_send_5<<std::endl;
+  std::cout<<"plat_x: "<<plat_x<<"  plat_y: "<<plat_y<<std::endl; 
   std::cout<<"U_x: "<< U_x<<"  U_y: "<< U_y<<std::endl;
+  //Засовываем расчитанное управление в угловое ускорение
+    send_JS(4, angle_to_send_4, 0.0, U_x); //X
+    send_JS(5, angle_to_send_5, 0.0, U_y); //Y
 }
 
 
@@ -272,7 +287,7 @@ int main(int argc, char ** argv)
       controller_flag = 0;
 
       js.name = {"x_4","y_5"};
-      js.position = {plat_x, plat_y};
+      js.position = {j_pos[4], j_pos[5]};
       js.velocity = {0.0,0.0};
       js.effort = {0.0,0.0};
 
