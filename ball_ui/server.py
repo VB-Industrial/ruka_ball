@@ -1,5 +1,8 @@
-"""Standalone UI. No hardware commands without a verified adapter."""
+"""Mobile UI and serialized operation state machine."""
 import argparse
+import signal
+import secrets
+import logging
 import json
 import math
 import random
@@ -92,7 +95,12 @@ class Controller:
     def move(self, point, mode):
         if not self.device.safe(point):
             return 'outside'
-        self.device.set_target(point)
+        try:
+            self.device.set_target(point)
+        except Exception:
+            logging.exception('Target failed')
+            self.fail('hardware')
+            return 'hardware'
         self.data['target'] = point
         self.transition(mode)
 
@@ -162,11 +170,27 @@ class Controller:
             self.transition('stopped')
             return
         if self.mode == 'starting':
-            self.device.start()
-            self.transition('ready')
-            return
+            if self.last is None:
+                reason = self.device.start()
+                if reason:
+                    return self.fail(reason)
+                self.last = (time.monotonic(), None)
+                if isinstance(self.device, Fixture):
+                    self.transition('ready')
+                return
+            if time.monotonic()-self.begin > 10:
+                return self.fail('hardware')
         now = time.monotonic()
         self.data = d = self.device.read()
+        if d.get('reason'):
+            return self.fail(d['reason'])
+        if d.get('waiting'):
+            if self.mode != 'starting':
+                self.fail('hardware')
+            return
+        if self.mode == 'starting':
+            self.transition('ready')
+            return
         if d.get('fault') or not d.get('loop') or d.get('ros') is False:
             return self.fail('hardware')
         if not d.get('valid') or not d.get('position'):
@@ -174,7 +198,12 @@ class Controller:
         p = d['position']
         if not self.device.safe(p) or not self.device.safe(d['target']):
             return self.fail('outside')
-        velocity = math.dist(p, self.last[1])/(now-self.last[0]) if self.last else math.inf
+        velocity = math.dist(p, self.last[1])/(now-self.last[0]) if self.last and self.last[1] else math.inf
+        if 'sample' in d:
+            if self.last and self.last[0] == d['sample']:
+                return
+            now = d['sample']
+            velocity = d['speed']
         self.last = now, p.copy()
         if self.mode == 'ready':
             self.transition('stabilizing')
@@ -221,7 +250,15 @@ class Handler(BaseHTTPRequestHandler):
             with lock:
                 snapshot = control.state()
             if monitor:
-                snapshot.update(monitor.state())
+                live = monitor.state()
+                snapshot.update(live)
+                if snapshot['mode'] not in ('stopped', 'error'):
+                    snapshot.pop('observation', None)
+                if isinstance(control.device, Arm):
+                    snapshot['blocked'] = control.device.blocked(live)
+                    if live.get('pixels') and not snapshot['position']:
+                        raw = control.device.from_regulator(live['pixels'][::-1])
+                        snapshot['position'] = relative(raw, snapshot['offset'] or [0, 0])
             body = json.dumps(snapshot).encode()
             return self.reply(body)
         name = self.path[1:] or 'index.html'
@@ -240,6 +277,9 @@ class Handler(BaseHTTPRequestHandler):
             if not 0 < n <= 4096:
                 raise ValueError
             msg = json.loads(self.rfile.read(n))
+            if token and msg.get('op') != 'stop' and not secrets.compare_digest(
+                    self.headers.get('X-Control-Key', ''), token):
+                return self.reply(b'"locked"')
             with lock:
                 error = control.command(msg)
         except (ValueError, KeyError, TypeError, AttributeError, OverflowError):
@@ -258,21 +298,46 @@ if __name__ == '__main__':
     parser.add_argument('--port', type=int, default=8070)
     parser.add_argument('--directory', type=Path, default=Path.cwd())
     args = parser.parse_args()
-    control = Controller(args.directory/('mock.json' if args.mock else 'settings.json'),
-                         Fixture() if args.mock else None)
     from monitor import Monitor
+    from hardware import Arm
     monitor = None if args.mock else Monitor()
+    token = None
+    device = Fixture() if args.mock else None
     if monitor:
-        threading.Thread(target=monitor.run, daemon=True).start()
+        config = Path('/etc/ball-ui.json')
+        if config.is_file():
+            try:
+                device = Arm(monitor, **json.loads(config.read_text()))
+                key = args.directory/'control.key'
+                if not key.exists():
+                    with key.open('x') as out:
+                        key.chmod(0o600)
+                        out.write(secrets.token_hex(8))
+                token = key.read_text().strip()
+                if not token:
+                    raise ValueError('Empty key')
+            except Exception:
+                logging.exception('Control disabled')
+                device = None
+        worker = threading.Thread(target=monitor.run, daemon=True)
+        worker.start()
+    control = Controller(args.directory/('mock.json' if args.mock else 'settings.json'), device)
     lock = threading.Lock()
     server = ThreadingHTTPServer(('', args.port), Handler)
     threading.Thread(target=server.serve_forever, daemon=True).start()
-    while True:
-        with lock:
-            try:
-                control.tick()
-            except OSError:
-                control.fail('storage')
-            except Exception:
-                control.fail('hardware')
-        time.sleep(.05)
+    shutdown = threading.Event()
+    signal.signal(signal.SIGTERM, lambda *_: shutdown.set())
+    try:
+        while not shutdown.wait(.05):
+            with lock:
+                try:
+                    control.tick()
+                except Exception as exc:
+                    logging.exception('Controller error')
+                    control.fail('storage' if isinstance(exc, OSError) else 'hardware')
+    finally:
+        if device:
+            device.stop()
+        if monitor:
+            monitor.done.set()
+            worker.join(timeout=3)

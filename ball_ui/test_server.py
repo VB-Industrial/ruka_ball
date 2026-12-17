@@ -97,3 +97,41 @@ class TelemetryTests(unittest.TestCase):
             monitor.update('graph', False)
             self.assertFalse(monitor.state()['camera'])
             self.assertNotIn('pixels', monitor.state())
+
+
+class HardwareTests(unittest.TestCase):
+    def test_workspace(self):
+        from hardware import Workspace
+        w = Workspace([320, 240], 250)
+        self.assertEqual(w.to_regulator([0, 100]), [240, 570])
+        self.assertEqual(w.from_regulator([265, 270]), [10, -20])
+        self.assertFalse(w.safe([100, 0]))  # outside camera ROI
+        self.assertFalse(w.safe([0, 101]))  # outside physical limit
+        self.assertTrue(w.safe([0, 100]))
+        self.assertTrue(all(w.safe(p) for p in w.boundary))
+
+    @patch('hardware.os.access', return_value=True)
+    @patch('hardware.subprocess.Popen')
+    def test_lifecycle(self, spawn, access):
+        from unittest.mock import Mock
+        import signal
+        from hardware import Arm
+        m = Mock(feeding=False, loss=False)
+        live = dict(ros=True, observation='stopped', joints=[0]*6, valid=True,
+                    pixels=[320, 240], filtered=[240, 320], speed=0, sample=1, stream=True)
+        m.state.return_value = live
+        proc = spawn.return_value
+        proc.poll.return_value = None
+        arm = Arm(m, camera_center=[320, 240], radius_px=220)
+        with tempfile.TemporaryDirectory() as tmp:
+            c = Controller(Path(tmp)/'s', arm)
+            c.command(dict(op='start', revision=c.revision))
+            for _ in range(4):
+                c.tick()
+            self.assertEqual(c.mode, 'stabilizing')
+            c.command(dict(op='manual', revision=c.revision, point=[4, -2]))
+            m.publish.assert_called_with([250, 315])
+            live['valid'] = False
+            c.tick()
+            proc.send_signal.assert_called_once_with(signal.SIGINT)
+            self.assertEqual(c.error, 'lost')

@@ -1,4 +1,7 @@
 const ru = {
+  key: "Ключ управления",
+  locked: "Введите ключ управления в настройках",
+  approx: "≈ 2,5 пикс./мм",
   close: "Закрыть",
   ms: "мс",
   title: "СТАБИЛИЗАТОР ШАРИКА",
@@ -53,7 +56,7 @@ const ru = {
   duration: "Время стабилизации",
   limit: "Таймаут калибровки",
   speed: "Порог скорости",
-  missing: "Только наблюдение · Нет калибровки в мм",
+  missing: "Только наблюдение · Нужны центр и безопасная область",
   pixels: "Камера X/Y, пикс.",
   filtered: "Фильтр X/Y, пикс.",
   joint45: "Суставы 4/5",
@@ -72,6 +75,9 @@ const ru = {
   demoTimeout: "Цель не достигнута вовремя",
 };
 const en = {
+  key: "Control key",
+  locked: "Enter the control key in settings",
+  approx: "≈ 2.5 px/mm",
   close: "Close",
   ms: "ms",
   title: "BALL STABILIZER",
@@ -126,7 +132,7 @@ const en = {
   duration: "Settling time",
   limit: "Calibration timeout",
   speed: "Speed threshold",
-  missing: "Monitor only · No metric calibration",
+  missing: "Monitor only · Set center and safe area",
   pixels: "Camera X/Y, px",
   filtered: "Filtered X/Y, px",
   joint45: "Joints 4/5",

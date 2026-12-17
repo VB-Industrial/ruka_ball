@@ -70,12 +70,19 @@ function render() {
   text("network", "● " + (state ? t.network : t.offline));
   $("network").className = state ? "ok" : "";
   text("ros", "ROS " + flag(d.ros));
-  text("mode", t[d.observation || mode] || "—");
+  text("mode", t[mode === "error" ? mode : d.observation || mode] || "—");
   text(
     "alert",
     [
       d.mock ? t.mock : "",
-      !state ? t.offline : !d.available ? t.missing : "",
+      !state
+        ? t.offline
+        : !d.available
+          ? t.missing
+          : !running
+            ? t[d.blocked]
+            : "",
+      d.available && !d.mock ? t.approx : "",
       t[d.error],
       t[message],
     ]
@@ -85,7 +92,8 @@ function render() {
   text("notice", t[message] || "");
   text("power", running ? "□  " + t.stop : "▷  " + t.start);
   $("power").className = running ? "stop" : "";
-  $("power").disabled = !d.available || mode === "stopping";
+  $("power").disabled =
+    !d.available || mode === "stopping" || (!running && !!d.blocked);
   $("calibrate").disabled = !active;
   $("demo").disabled = !active || !d.offset;
   $("calibrate").classList.toggle("active", mode === "calibrating");
@@ -194,7 +202,10 @@ async function send(op, extra = {}) {
   try {
     const res = await fetch("/command", {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: {
+        "Content-Type": "application/json",
+        "X-Control-Key": $("key").value.trim(),
+      },
       body: JSON.stringify({ op, revision: state.revision, ...extra }),
       signal: AbortSignal.timeout(2500),
     });
@@ -221,6 +232,7 @@ $("connect").onclick = () => {
 $("close").onclick = () => dialog.close();
 $("gear").onclick = () => {
   message = null;
+  $("access").hidden = !state?.available || state.mock;
   $("fields").replaceChildren();
   for (const [k, v] of Object.entries(state?.config || {})) {
     const unit = ["radius", "tolerance", "spacing", "precision"].includes(k)
