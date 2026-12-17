@@ -1,0 +1,13 @@
+--- new_ball_det_hough.py
++++ new_ball_det_hough.py
+@@ -115,0 +116 @@
++    detection_pub = node.create_publisher(PointStamped, "/ball_detection", 1)
+@@ -175,0 +177,8 @@
++        # Separate UI diagnostics. Keep /ball_center completely unchanged.
++        detection = PointStamped()
++        detection.header = center.header
++        detection.point.x = center.point.x
++        detection.point.y = center.point.y
++        accepted = best is not None and filtered_x == new_x and filtered_y == new_y
++        detection.point.z = 1.0 if accepted else 0.0
++        detection_pub.publish(detection)

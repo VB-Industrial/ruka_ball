@@ -1,0 +1,17 @@
+[Unit]
+Description=Ball stabilizer web UI
+After=network.target
+
+[Service]
+DynamicUser=yes
+StateDirectory=ball-ui
+WorkingDirectory=/var/lib/ball-ui
+Environment=PORT=8070
+Environment=ROS_LOG_DIR=/var/lib/ball-ui/log
+ExecStart=/bin/bash -c "source /opt/ros/iron/setup.bash; exec /usr/bin/python3 /opt/ball-ui/server.py --port $$PORT"
+Restart=on-failure
+NoNewPrivileges=yes
+PrivateTmp=yes
+
+[Install]
+WantedBy=multi-user.target

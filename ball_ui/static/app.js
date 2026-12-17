@@ -1,0 +1,261 @@
+const $ = (id) => document.getElementById(id);
+const dialog = document.querySelector("dialog");
+let t = ru,
+  state,
+  message,
+  editable,
+  active,
+  timer,
+  request,
+  latency;
+try {
+  if (localStorage.language === "en") t = en;
+} catch {}
+const fmt = (p) => (p ? p.map((x) => x.toFixed(1)).join(" / ") : "—");
+const flag = (v) => (v == null ? "—" : t[v ? "yes" : "no"]);
+const text = (id, value) => ($(id).textContent = value);
+const statusKeys = [
+  "pixels",
+  "filtered",
+  "joint45",
+  "stream",
+  "roll",
+  "pitch",
+  "yaw",
+  "camera",
+  "valid",
+  "loop",
+  "cal",
+  "joints",
+  "drives",
+];
+for (const k of statusKeys) {
+  $("metrics").insertAdjacentHTML(
+    "beforeend",
+    '<header><span data-t="' +
+      k +
+      '"></span><strong id="m-' +
+      k +
+      '"></strong></header>',
+  );
+}
+function translate(lang) {
+  t = lang;
+  document.documentElement.lang = t === ru ? "ru" : "en";
+  document.title = t.title;
+  for (const id of ["ru", "en"])
+    $(id).classList.toggle("active", document.documentElement.lang === id);
+  document
+    .querySelectorAll("[data-t]")
+    .forEach((n) => (n.textContent = t[n.dataset.t]));
+  $("gear").ariaLabel = t.settings;
+  $("close").ariaLabel = t.close;
+  text("radiusLabel", "R = 100 " + t.mm);
+  render();
+}
+for (const id of ["ru", "en"])
+  $(id).onclick = () => {
+    translate(id === "ru" ? ru : en);
+    try {
+      localStorage.language = id;
+    } catch {}
+  };
+function render() {
+  const d = state || {},
+    c = d.config || {},
+    mode = d.mode;
+  active = ["demo", "stabilizing"].includes(mode) && d.valid;
+  editable = ["stopped", "error", "stabilizing"].includes(mode);
+  const running = state && !["stopped", "error"].includes(mode);
+  text("network", "● " + (state ? t.network : t.offline));
+  $("network").className = state ? "ok" : "";
+  text("ros", "ROS " + flag(d.ros));
+  text("mode", t[d.observation || mode] || "—");
+  text(
+    "alert",
+    [
+      d.mock ? t.mock : "",
+      !state ? t.offline : !d.available ? t.missing : "",
+      t[d.error],
+      t[message],
+    ]
+      .filter(Boolean)
+      .join(" · "),
+  );
+  text("notice", t[message] || "");
+  text("power", running ? "□  " + t.stop : "▷  " + t.start);
+  $("power").className = running ? "stop" : "";
+  $("power").disabled = !d.available || mode === "stopping";
+  $("calibrate").disabled = !active;
+  $("demo").disabled = !active || !d.offset;
+  $("calibrate").classList.toggle("active", mode === "calibrating");
+  $("demo").classList.toggle("active", mode === "demo");
+  text("demo", mode === "demo" ? t.end : t.demo);
+  $("save").disabled = !editable;
+  $("reset").disabled = !editable || !d.offset;
+  text(
+    "zero",
+    t.zero +
+      " · " +
+      fmt(d.offset) +
+      " " +
+      t.mm +
+      " · " +
+      t.cal +
+      " " +
+      flag(!!d.offset),
+  );
+  $("bounds").setAttribute(
+    "points",
+    (d.boundary || []).map(([x, y]) => [x, -y]).join(" "),
+  );
+  for (const [id, k] of [
+    ["ball", "position"],
+    ["cross", "target"],
+  ]) {
+    const p = d[k];
+    $(id).setAttribute("visibility", p ? "visible" : "hidden");
+    if (p)
+      $(id).setAttribute("transform", "translate(" + p[0] + " " + -p[1] + ")");
+    text(k, fmt(p) + " " + t.mm);
+  }
+  const dist =
+    d.position && d.target
+      ? Math.hypot(...d.position.map((v, i) => v - d.target[i]))
+      : null;
+  text(
+    "delta",
+    t.delta + " · " + (dist == null ? "—" : dist.toFixed(1) + " " + t.mm),
+  );
+  text(
+    "reached",
+    dist == null
+      ? "—"
+      : dist <= (mode === "calibrating" ? c.precision : c.tolerance)
+        ? t.reached
+        : t.moving,
+  );
+  for (const k of statusKeys) {
+    const value = k === "cal" ? !!d.offset : d[k];
+    document.getElementById("m-" + k).parentElement.style.display =
+      value == null &&
+      [
+        "pixels",
+        "filtered",
+        "joint45",
+        "stream",
+        "yaw",
+        "joints",
+        "drives",
+      ].includes(k)
+        ? "none"
+        : "flex";
+    text(
+      "m-" + k,
+      Array.isArray(value)
+        ? ["pixels", "filtered"].includes(k)
+          ? fmt(value)
+          : value.map((x) => x.toFixed(1) + "°").join(" ")
+        : typeof value === "number"
+          ? value.toFixed(1) + "°"
+          : flag(value),
+    );
+  }
+  const address =
+    location.host + " · HTTP " + (state ? latency + " " + t.ms : t.offline);
+  document.querySelector("footer").textContent = address;
+  text("server", address);
+}
+async function poll() {
+  clearTimeout(timer);
+  request?.abort();
+  const controller = (request = new AbortController());
+  const timeout = setTimeout(() => controller.abort(), 2000);
+  const start = performance.now();
+  try {
+    const response = await fetch("/state", { signal: controller.signal });
+    const data = await response.json();
+    if (controller === request) {
+      state = data;
+      latency = Math.round(performance.now() - start);
+    }
+  } catch {
+    if (controller === request) state = null;
+  } finally {
+    clearTimeout(timeout);
+    if (controller === request) {
+      render();
+      timer = setTimeout(poll, state ? 150 : 1200);
+    }
+  }
+}
+async function send(op, extra = {}) {
+  if (!state) return;
+  try {
+    const res = await fetch("/command", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ op, revision: state.revision, ...extra }),
+      signal: AbortSignal.timeout(2500),
+    });
+    message = (await res.json()) || (op === "save" ? "saved" : null);
+  } catch {
+    message = "offline";
+  }
+  poll();
+}
+$("plot").onclick = (e) => {
+  if (!active) return;
+  const p = new DOMPoint(e.clientX, e.clientY).matrixTransform(
+    $("plot").getScreenCTM().inverse(),
+  );
+  send("manual", { point: [p.x, -p.y] });
+};
+$("power").onclick = () =>
+  send($("power").classList.contains("stop") ? "stop" : "start");
+for (const k of ["calibrate", "demo", "reset"]) $(k).onclick = () => send(k);
+$("connect").onclick = () => {
+  message = null;
+  poll();
+};
+$("close").onclick = () => dialog.close();
+$("gear").onclick = () => {
+  message = null;
+  $("fields").replaceChildren();
+  for (const [k, v] of Object.entries(state?.config || {})) {
+    const unit = ["radius", "tolerance", "spacing", "precision"].includes(k)
+      ? t.mm
+      : k === "speed"
+        ? t.mm + "/" + t.s
+        : t.s;
+    if (["radius", "precision"].includes(k))
+      $("fields").insertAdjacentHTML(
+        "beforeend",
+        '<h3 data-t="' + (k === "radius" ? "demo" : "cal") + '"></h3>',
+      );
+    $("fields").insertAdjacentHTML(
+      "beforeend",
+      '<label><span><span data-t="' +
+        k +
+        '"></span> · ' +
+        unit +
+        '</span><input type="number" step="any" name="' +
+        k +
+        '" value="' +
+        v +
+        '"></label>',
+    );
+  }
+  translate(t);
+  dialog.showModal();
+};
+document.querySelector("form").onsubmit = (e) => {
+  e.preventDefault();
+  send("save", {
+    config: Object.fromEntries(
+      [...new FormData(e.target)].map(([k, v]) => [k, Number(v)]),
+    ),
+  });
+};
+translate(t);
+poll();

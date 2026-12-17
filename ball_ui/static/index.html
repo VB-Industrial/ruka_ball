@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="ru">
+  <meta charset="utf-8" /><meta
+    name="viewport"
+    content="width=device-width,initial-scale=1"
+  />
+  <title></title
+  ><link rel="stylesheet" href="style.css" />
+  <main>
+    <header>
+      <strong data-t="title"></strong>
+      <div>
+        <button id="ru">RU</button><button id="en">EN</button
+        ><button id="gear">⚙</button>
+      </div>
+    </header>
+    <header class="status">
+      <span id="network"></span><span id="ros"></span><span id="mode"></span>
+    </header>
+    <div id="alert" role="status"></div>
+    <section>
+      <header>
+        <span data-t="field"></span><span id="radiusLabel"></span>
+      </header>
+      <svg id="plot" viewBox="-145 -124 290 260">
+        <defs>
+          <pattern
+            id="grid"
+            width="22"
+            height="22"
+            patternUnits="userSpaceOnUse"
+          >
+            <path d="M22 0H0V22" fill="none" stroke="#38414b" />
+          </pattern>
+        </defs>
+        <path fill="url(#grid)" d="M-110 -110H110V110H-110Z" />
+        <polygon id="bounds" stroke="#d6a848" fill="none" />
+        <circle
+          r="100"
+          stroke="#65899c"
+          fill="#466f871c"
+          stroke-dasharray="4 5"
+        />
+        <path
+          stroke="#76818d"
+          fill="none"
+          d="M-110 0H117l-4 -4m4 4-4 4M0 110V-117l-4 4m4-4 4 4"
+        />
+        <circle r="3" fill="#8895a2" />
+        <text x="121" y="-4">X</text>
+        <text x="8" y="-111">Y</text>
+        <text x="-110" y="125">−100</text>
+        <text x="-3" y="125">0</text>
+        <text x="88" y="125">+100</text>
+        <g id="ball" visibility="hidden">
+          <circle r="8" fill="#e1e9ef" />
+          <circle cx="-3" cy="-3" r="2.5" fill="white" />
+        </g>
+        <g id="cross" visibility="hidden" fill="none" stroke="#41edac">
+          <circle r="10" />
+          <path d="M-14 0H14M0 -14V14" />
+        </g>
+      </svg>
+      <center><span data-t="ball"></span>　<b data-t="goal"></b></center>
+    </section>
+    <div class="pair">
+      <article><span data-t="goal"></span><b id="target"></b></article>
+      <article>
+        <span data-t="position"></span><strong id="position"></strong>
+      </article>
+    </div>
+    <header><span id="delta"></span><span id="reached"></span></header>
+    <button id="power"></button>
+    <div class="pair">
+      <button id="calibrate" data-t="calibrate"></button
+      ><button id="demo"></button>
+    </div>
+    <section class="arm">
+      <svg viewBox="0 0 120 135" aria-hidden="true">
+        <ellipse cx="46" cy="126" rx="33" ry="5" fill="#313b47" />
+        <path
+          d="M28 119H64M46 118L30 83 77 60 49 25 68 10H85"
+          fill="none"
+          stroke="#8897a9"
+          stroke-width="10"
+          stroke-linejoin="round"
+        />
+        <g fill="#394655" stroke="#bdcad9" stroke-width="1.5">
+          <circle cx="46" cy="118" r="7" />
+          <circle cx="30" cy="83" r="7" />
+          <circle cx="77" cy="60" r="7" />
+          <circle cx="49" cy="25" r="6" />
+          <circle cx="68" cy="10" r="5" />
+          <circle cx="85" cy="10" r="5" />
+          <path d="M85 16 61 43 99 48 113 40Z" fill="#7db5ff1a" />
+          <path d="M85 16 99 48M61 43 76 36 113 40 99 48Z" />
+        </g>
+        <rect x="80" y="14" width="10" height="7" fill="#41edac" />
+        <circle cx="88" cy="39" r="5" fill="white" />
+      </svg>
+      <div id="metrics"></div>
+    </section>
+    <footer></footer>
+  </main>
+  <dialog>
+    <header>
+      <strong data-t="settings"></strong><button id="close">×</button>
+    </header>
+    <p id="server"></p>
+    <button id="connect" data-t="connect"></button>
+    <form novalidate>
+      <div id="fields"></div>
+      <p id="zero"></p>
+      <button type="button" id="reset" data-t="reset"></button>
+      <p id="notice"></p>
+      <button id="save" data-t="save"></button>
+    </form>
+  </dialog>
+  <script src="locale.js"></script>
+  <script src="app.js"></script>
+</html>
