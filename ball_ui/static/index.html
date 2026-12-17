@@ -106,21 +106,26 @@
     <header>
       <strong data-t="settings"></strong><button id="close">×</button>
     </header>
+    <nav class="pair">
+      <button id="generalTab" data-t="general"></button
+      ><button id="pidTab">PID</button>
+    </nav>
     <p id="server"></p>
     <button id="connect" data-t="connect"></button>
-    <div id="access" hidden>
-      <label
-        ><span data-t="key"></span
-        ><input id="key" type="password" autocomplete="off"
-      /></label>
-    </div>
-    <form novalidate>
+    <form id="general" novalidate>
       <div id="fields"></div>
       <p id="zero"></p>
       <button type="button" id="reset" data-t="reset"></button>
-      <p id="notice"></p>
+
       <button id="save" data-t="save"></button>
     </form>
+    <form id="pidForm" hidden novalidate>
+      <p data-t="pidNote"></p>
+      <div id="gains"></div>
+      <p data-t="unused"></p>
+      <button id="applyPid" data-t="applyPid"></button>
+    </form>
+    <p id="notice" role="status"></p>
   </dialog>
   <script src="locale.js"></script>
   <script src="app.js"></script>

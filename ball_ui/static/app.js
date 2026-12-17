@@ -60,6 +60,60 @@ for (const id of ["ru", "en"])
       localStorage.language = id;
     } catch {}
   };
+const names = ["KpX", "KiX", "KdX", "KpTh", "KiTh", "KdTh"];
+let submitted;
+const formatGain = (x) =>
+  x == null
+    ? "—"
+    : Number(x.toPrecision(7)).toLocaleString("en-US", {
+        useGrouping: false,
+        minimumFractionDigits: 5,
+        maximumFractionDigits: 15,
+      });
+names.forEach((name, i) => {
+  if (i % 3 === 0)
+    $("gains").insertAdjacentHTML(
+      "beforeend",
+      '<h3 data-t="' + (i ? "angular" : "linear") + '"></h3>',
+    );
+  $("gains").insertAdjacentHTML(
+    "beforeend",
+    "<label><span>" +
+      name +
+      " · " +
+      "xyz"[i % 3] +
+      '</span><output id="actual' +
+      i +
+      '"></output><input type="text" inputmode="decimal" autocomplete="off" id="' +
+      name +
+      '"></label>',
+  );
+});
+function tab(pid) {
+  $("general").hidden = pid;
+  $("pidForm").hidden = !pid;
+  $("connect").hidden = pid;
+  $("generalTab").classList.toggle("active", !pid);
+  $("pidTab").classList.toggle("active", pid);
+  message = null;
+  render();
+}
+$("generalTab").onclick = () => tab(false);
+$("pidTab").onclick = () => tab(true);
+$("pidForm").onsubmit = (e) => {
+  e.preventDefault();
+  const values = names.map((name) => {
+    const v = $(name).value.trim().replace(",", ".");
+    return /^[-+]?(?:[0-9]+[.]?[0-9]*|[.][0-9]+)$/.test(v) ? Number(v) : NaN;
+  });
+  if (!values.every(Number.isFinite)) {
+    message = "invalid";
+    render();
+    return;
+  }
+  submitted = values;
+  send("pid", { values });
+};
 function render() {
   const d = state || {},
     c = d.config || {},
@@ -75,6 +129,7 @@ function render() {
     "alert",
     [
       d.mock ? t.mock : "",
+      mode === "waiting" ? (d.feedback ? t.auto : t.noFeedback) : "",
       !state
         ? t.offline
         : !d.available
@@ -89,6 +144,14 @@ function render() {
       .filter(Boolean)
       .join(" · "),
   );
+  names.forEach((name, i) => text("actual" + i, formatGain(d.actualPid?.[i])));
+  $("applyPid").disabled =
+    !["waiting", "stabilizing"].includes(mode) || (!d.mock && !d.actualPid);
+  if (
+    message === "sent" &&
+    submitted?.every((v, i) => Math.fround(v) === Math.fround(d.actualPid?.[i]))
+  )
+    message = "confirmed";
   text("notice", t[message] || "");
   text("power", running ? "□  " + t.stop : "▷  " + t.start);
   $("power").className = running ? "stop" : "";
@@ -204,12 +267,13 @@ async function send(op, extra = {}) {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
-        "X-Control-Key": $("key").value.trim(),
       },
       body: JSON.stringify({ op, revision: state.revision, ...extra }),
       signal: AbortSignal.timeout(2500),
     });
-    message = (await res.json()) || (op === "save" ? "saved" : null);
+    message =
+      (await res.json()) ||
+      (op === "save" ? "saved" : op === "pid" ? "sent" : null);
   } catch {
     message = "offline";
   }
@@ -232,7 +296,10 @@ $("connect").onclick = () => {
 $("close").onclick = () => dialog.close();
 $("gear").onclick = () => {
   message = null;
-  $("access").hidden = !state?.available || state.mock;
+  tab(false);
+  names.forEach(
+    (name, i) => ($(name).value = state?.pid ? formatGain(state.pid[i]) : ""),
+  );
   $("fields").replaceChildren();
   for (const [k, v] of Object.entries(state?.config || {})) {
     const unit = ["radius", "tolerance", "spacing", "precision"].includes(k)

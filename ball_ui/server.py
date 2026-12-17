@@ -1,7 +1,6 @@
 """Mobile UI and serialized operation state machine."""
 import argparse
 import signal
-import secrets
 import logging
 import json
 import math
@@ -13,6 +12,7 @@ from pathlib import Path
 from statistics import mean
 
 STATIC = Path(__file__).with_name("static")
+PID_PRESET = [0.00025, 0.00001, 0.00025, 0., 0., 0.]
 DEFAULT = dict(radius=100, hold=2, tolerance=2, settle=1, spacing=10,
                timeout=20, precision=1, duration=2, limit=30, speed=2)
 
@@ -50,7 +50,7 @@ class Fixture:
         step = min(1, 4/max(1, math.hypot(*delta)))
         self.position = add(self.position, [d*step for d in delta])
         return dict(position=self.position, target=self.target, valid=self.valid,
-                    loop=True, camera=True)
+                    loop=True, camera=True, actualPid=getattr(self, 'gains', None))
 
 
 class Controller:
@@ -60,6 +60,7 @@ class Controller:
         self.mode = 'stopped'
         self.error = None
         self.data = {}
+        self.pid = PID_PRESET.copy()
         self.config = DEFAULT.copy()
         self.offset = None
         self.last = None
@@ -67,21 +68,24 @@ class Controller:
         if path.exists():
             saved = json.loads(path.read_text())
             self.config = saved['config']
+            self.pid = saved.get('pid', self.pid)
             if device and device.frame and saved['frame'] == device.frame:
                 self.offset = saved['offset']
 
-    def save(self, config, offset):
+    def save(self, config, offset, pid=None):
         tmp = self.path.with_suffix('.tmp')
-        tmp.write_text(json.dumps(dict(config=config, offset=offset,
+        tmp.write_text(json.dumps(dict(config=config, offset=offset, pid=pid or self.pid,
                                        frame=self.device.frame if self.device else None)))
         tmp.replace(self.path)
         self.config, self.offset = config, offset
+        if pid is not None:
+            self.pid = pid
 
     def state(self):
         zero = self.offset or [0, 0]
         return dict(self.data, mode=self.mode, error=self.error, config=self.config,
                     mock=isinstance(self.device, Fixture), available=bool(self.device),
-                    revision=self.revision, offset=self.offset,
+                    revision=self.revision, offset=self.offset, pid=self.pid,
                     boundary=[relative(p, zero) for p in self.device.boundary] if self.device else [],
                     **{k: relative(self.data.get(k), zero) for k in ('position', 'target')})
 
@@ -122,6 +126,24 @@ class Controller:
         if msg['revision'] != self.revision:
             return 'stale'
         idle = self.mode in ('stopped', 'error')
+        if op == 'pid':
+            values = msg.get('values')
+            if (not isinstance(values, list) or len(values) != 6 or
+                    any(type(v) not in (int, float) or not math.isfinite(v)
+                        or abs(v) > 3.4028234e38 for v in values)):
+                return 'invalid'
+            if self.mode not in ('waiting', 'stabilizing') or not self.device:
+                return 'busy'
+            if isinstance(self.device, Fixture):
+                self.data['actualPid'] = values
+                self.device.gains = values
+            else:
+                monitor = self.device.monitor
+                if not monitor.state().get('actualPid') or not monitor.publish_pid(values):
+                    return 'hardware'
+            self.save(self.config, self.offset, values)
+            self.revision += 1
+            return
         if op in ('reset', 'save') and (idle or self.mode == 'stabilizing'):
             c = msg['config'] if op == 'save' else self.config
             if (c.keys() != DEFAULT.keys() or
@@ -184,11 +206,16 @@ class Controller:
         self.data = d = self.device.read()
         if d.get('reason'):
             return self.fail(d['reason'])
+        if d.get('standby'):
+            if self.mode != 'waiting':
+                self.transition('waiting')
+            self.last = None
+            return
         if d.get('waiting'):
             if self.mode != 'starting':
                 self.fail('hardware')
             return
-        if self.mode == 'starting':
+        if self.mode in ('starting', 'waiting'):
             self.transition('ready')
             return
         if d.get('fault') or not d.get('loop') or d.get('ros') is False:
@@ -196,7 +223,7 @@ class Controller:
         if not d.get('valid') or not d.get('position'):
             return self.fail('lost')
         p = d['position']
-        if not self.device.safe(p) or not self.device.safe(d['target']):
+        if not self.device.safe(d['target']) or (not d.get('sample') and not self.device.safe(p)):
             return self.fail('outside')
         velocity = math.dist(p, self.last[1])/(now-self.last[0]) if self.last and self.last[1] else math.inf
         if 'sample' in d:
@@ -277,9 +304,6 @@ class Handler(BaseHTTPRequestHandler):
             if not 0 < n <= 4096:
                 raise ValueError
             msg = json.loads(self.rfile.read(n))
-            if token and msg.get('op') != 'stop' and not secrets.compare_digest(
-                    self.headers.get('X-Control-Key', ''), token):
-                return self.reply(b'"locked"')
             with lock:
                 error = control.command(msg)
         except (ValueError, KeyError, TypeError, AttributeError, OverflowError):
@@ -301,21 +325,12 @@ if __name__ == '__main__':
     from monitor import Monitor
     from hardware import Arm
     monitor = None if args.mock else Monitor()
-    token = None
     device = Fixture() if args.mock else None
     if monitor:
         config = Path('/etc/ball-ui.json')
         if config.is_file():
             try:
                 device = Arm(monitor, **json.loads(config.read_text()))
-                key = args.directory/'control.key'
-                if not key.exists():
-                    with key.open('x') as out:
-                        key.chmod(0o600)
-                        out.write(secrets.token_hex(8))
-                token = key.read_text().strip()
-                if not token:
-                    raise ValueError('Empty key')
             except Exception:
                 logging.exception('Control disabled')
                 device = None

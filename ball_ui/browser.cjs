@@ -50,6 +50,21 @@ const { chromium } = require("playwright-core"),
             document.querySelector("dialog").clientWidth,
         ),
       );
+      await p.click("#pidTab");
+      assert.equal(await p.inputValue("#KpX"), "0.00025");
+      assert.equal(await p.inputValue("#KiX"), "0.00001");
+      assert.equal(await p.locator("#gains input").count(), 6);
+      assert(
+        await p.evaluate(
+          () =>
+            document.querySelector("dialog").scrollWidth <=
+            document.querySelector("dialog").clientWidth,
+        ),
+      );
+      await p.click("#applyPid");
+      await p.waitForFunction(() => message === "confirmed", null, {
+        timeout: 3000,
+      });
       await p.click("#close");
     }
     await p.click("#power");

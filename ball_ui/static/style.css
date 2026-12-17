@@ -218,3 +218,30 @@ article :last-child {
     max-height: 33svh;
   }
 }
+dialog nav {
+  margin-top: 10px;
+}
+#gains label {
+  display: grid;
+  grid-template-columns: 1fr 1fr 1.2fr;
+  gap: 4px;
+  font-variant-numeric: tabular-nums;
+}
+#gains input {
+  min-width: 0;
+  width: 100%;
+  padding: 8px 4px;
+  font-size: 16px;
+}
+#gains output {
+  color: var(--mint);
+  overflow-wrap: anywhere;
+}
+#pidForm p {
+  color: var(--muted);
+  line-height: 1.45;
+}
+#applyPid {
+  width: 100%;
+  color: var(--mint);
+}

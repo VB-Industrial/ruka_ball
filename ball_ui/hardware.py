@@ -4,7 +4,6 @@ import math
 import os
 import signal
 import subprocess
-import time
 from pathlib import Path
 
 SCALE = 250 / 100
@@ -56,7 +55,6 @@ class Arm(Workspace):
     def __init__(self, monitor, **config):
         super().__init__(**config)
         self.monitor = monitor
-        monitor.accept = lambda x, y: self.safe(self.from_regulator([y, x]))
         self.process = None
         self.target = None
 
@@ -65,10 +63,6 @@ class Arm(Workspace):
             return 'hardware'
         if data['observation'] == 'external' and self.process is None:
             return 'external'
-        if not data.get('valid'):
-            return 'lost'
-        if not self.safe(self.from_regulator(data['pixels'][::-1])):
-            return 'outside'
         if not os.access(BINARY, os.X_OK):
             return 'missing'
         return None
@@ -82,38 +76,25 @@ class Arm(Workspace):
                 p.read_text().strip() in ('ruka_cv', 'ruka_traj')
                 for p in Path('/proc').glob('[0-9]*/comm') if p.exists()):
             return 'external'
-        # No controller input until the first target has been delivered.
         self.monitor.prepare()
         self.process = subprocess.Popen([BINARY, '--ros-args',
             '-r', '/goto_x_y:=/ball_ui/goto_x_y',
-            '-r', '/ball_center:=/ball_ui/ball_center',
+            '-p', f'center_x:={float(self.origin[0])}',
+            '-p', f'center_y:={float(self.origin[1])}',
+            '-p', f'radius_px:={float(self.radius*SCALE)}',
             '-r', '/calibration_enable:=/ball_ui/calibration_enable',
             '-r', '/PID:=/ball_ui/PID'], start_new_session=True)
-        self.target = self.from_regulator(data['pixels'][::-1])
-        self.sent = None
-
-    def ready(self, d):
-        if not d.get('joints'):
-            return False
-        if self.sent is None:
-            if not self.monitor.connected():
-                return False
-            self.set_target(self.from_regulator(self.monitor.state()['pixels'][::-1]))
-            self.sent = time.monotonic()
-            return False
-        if not self.monitor.feeding and self.monitor.acknowledged():
-            self.monitor.feeding = True
-        return self.monitor.feeding and d.get('stream')
+        self.target = self.center
 
     def set_target(self, point):
-        if (self.blocked(self.monitor.state()) or self.monitor.loss
+        live = self.monitor.state()
+        if (self.blocked(live) or not live.get('engaged') or not live.get('valid')
                 or not self.safe(point) or not self.monitor.connected()):
             raise RuntimeError('No target receiver or outside workspace')
         self.monitor.publish(self.to_regulator(point))
         self.target = point
 
     def stop(self):
-        self.monitor.feeding = False
         p = self.process
         if p is not None and p.poll() is None:
             p.send_signal(signal.SIGINT)
@@ -132,9 +113,13 @@ class Arm(Workspace):
             return dict(reason=reason)
         if self.process is None or self.process.poll() is not None or d.get('duplicate'):
             return dict(reason='hardware')
-        if self.monitor.loss:
-            return dict(reason='lost')
-        if not self.ready(d):
+        if 'engaged' not in d or not self.monitor.connected():
             return dict(waiting=True)
+        if not d['engaged'] or not d.get('stream') or not d.get('valid'):
+            self.target = self.center
+            return dict(standby=True, loop=False, feedback=bool(d.get('joints')))
+        if not d.get('joints'):
+            return dict(reason='hardware')
+        self.target = self.from_regulator(d['applied'])
         return dict(position=self.from_regulator(d['filtered']), target=self.target,
                     speed=d['speed']/SCALE, sample=d['sample'], valid=True, loop=True)

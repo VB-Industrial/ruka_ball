@@ -1,4 +1,4 @@
-"""ROS bridge with gated input for UI-owned controllers."""
+"""ROS telemetry and target bridge. Camera measurements go directly to ruka_cv."""
 import logging
 import math
 import threading
@@ -9,9 +9,6 @@ class Monitor:
     def __init__(self):
         self.samples = {}
         self.done = threading.Event()
-        self.feeding = False
-        self.accept = lambda x, y: False
-        self.loss = False
         self.lock = threading.Lock()
 
     def update(self, name, value):
@@ -33,6 +30,12 @@ class Monitor:
         if 'joints' in fresh:
             data['joints'] = fresh['joints']
         data['duplicate'] = seen > 1
+        if 'gains' in fresh:
+            data['actualPid'] = fresh['gains']
+        if 'status' in fresh:
+            x, y, active = fresh['status']
+            data['engaged'] = active == 1.
+            data['applied'] = [x, y]
         if seen:
             data['stream'] = 'twist' in fresh
             data['joint45'] = fresh.get('joint45')
@@ -43,24 +46,30 @@ class Monitor:
     def prepare(self):
         with self.lock:
             self.samples.pop('twist', None)
-            self.loss = False
-            self.feeding = False
+            self.samples.pop('status', None)
+            self.samples.pop('joints', None)
 
     def connected(self):
-        return self.goal.get_subscription_count() == self.feed.get_subscription_count() == 1
+        return self.goal.get_subscription_count() == 1
 
     def publish(self, xy):
         from geometry_msgs.msg import Point
         self.goal.publish(Point(x=xy[0], y=xy[1]))
 
-    def acknowledged(self):
-        from rclpy.duration import Duration
-        return self.goal.wait_for_all_acked(Duration(nanoseconds=1000000))
+    def publish_pid(self, gains):
+        from geometry_msgs.msg import Twist
+        if self.pid.get_subscription_count() != 1:
+            return False
+        msg = Twist()
+        msg.linear.x, msg.linear.y, msg.linear.z = map(float, gains[:3])
+        msg.angular.x, msg.angular.y, msg.angular.z = map(float, gains[3:])
+        self.pid.publish(msg)
+        return True
 
     def run(self):
         try:
             import rclpy
-            from geometry_msgs.msg import Point, PointStamped, TwistStamped
+            from geometry_msgs.msg import Point, PointStamped, Twist, TwistStamped
             from sensor_msgs.msg import JointState
             from rclpy.qos import qos_profile_sensor_data as qos
             from rclpy.signals import SignalHandlerOptions
@@ -70,20 +79,24 @@ class Monitor:
             executor = SingleThreadedExecutor()
             executor.add_node(node)
 
+            self.pid = node.create_publisher(Twist, '/ball_ui/PID', 1)
+
+            def gains(msg):
+                values = [msg.linear.x, msg.linear.y, msg.linear.z,
+                          msg.angular.x, msg.angular.y, msg.angular.z]
+                if all(math.isfinite(v) for v in values):
+                    self.update('gains', values)
+
+            node.create_subscription(Twist, '/ball_ui/pid_state', gains, qos)
             self.goal = node.create_publisher(Point, '/ball_ui/goto_x_y', 1)
-            self.feed = node.create_publisher(PointStamped, '/ball_ui/ball_center', 1)
+            node.create_subscription(Point, '/ball_ui/status',
+                                     lambda msg: self.update('status', (msg.x, msg.y, msg.z)), qos)
 
             def detection(msg):
                 p = msg.point
                 valid = msg.header.frame_id == 'camera' and p.z == 1 and all(
                     math.isfinite(x) for x in (p.x, p.y))
                 self.update('detection', [p.x, p.y] if valid else None)
-                if self.feeding:
-                    if not valid or not self.accept(p.x, p.y):
-                        self.loss = True
-                    elif not self.loss:
-                        msg.point.z = 0.
-                        self.feed.publish(msg)
 
             def feedback(msg):
                 if (list(msg.name) == list('123456') and len(msg.position) == 6

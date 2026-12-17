@@ -1,24 +1,72 @@
 --- ruka_cv.cpp
 +++ ruka_cv.cpp
-@@ -71,0 +72,9 @@
+@@ -71,0 +72,13 @@
 +using UiClock = std::chrono::steady_clock;
 +static UiClock::time_point last_joint[6], last_camera;
-+static bool have_target = false;
++static double center_x, center_y, radius_px;
++static unsigned consecutive = 0;
++static bool in_workspace(double x, double y) {
++  return std::hypot(x - center_x, y - center_y) <= radius_px;
++}
 +static bool feedback_ready() {
 +  for (auto stamp : last_joint)
 +    if (UiClock::now() - stamp > std::chrono::seconds(1)) return false;
 +  return true;
 +}
 +
-@@ -350,0 +360,3 @@
+@@ -350,0 +364,3 @@
 +    const auto id = transfer->metadata.remote_node_id;
 +    if (id < 1 || id > 6 || !std::isfinite(js_read.angular_position.radian)) return;
 +    last_joint[id - 1] = UiClock::now();
-@@ -397,0 +410 @@
+@@ -391,0 +408,10 @@
++void wait_for_ball() {
++  controller_flag = false;
++  consecutive = 0;
++  X_center = center_x;
++  Y_center = center_y;
++  model_filter.initialized = false;
++  plat_obs_x.initialized = plat_obs_y.initialized = false;
++  i_accum_x = i_accum_y = 0.;
++}
++
+@@ -392,0 +419,7 @@
++  if (p.header.frame_id != "camera" || p.point.z != 1.0 ||
++      !in_workspace(p.point.y, p.point.x) || !feedback_ready()) {
++    wait_for_ball();
++    return;
++  }
 +  last_camera = UiClock::now();
-@@ -402,0 +416 @@
-+  have_target = true;
-@@ -678,0 +693,10 @@
++  if (!controller_flag && ++consecutive < 3) return;
+@@ -402,0 +436 @@
++  if (!controller_flag || !in_workspace(gt.x, gt.y)) return;
+@@ -644 +678,6 @@
+-  auto sub = node->create_subscription<geometry_msgs::msg::PointStamped>("/ball_center", 20, cv_cb);
++  center_x = node->declare_parameter<double>("center_x", 0.);
++  center_y = node->declare_parameter<double>("center_y", 0.);
++  radius_px = node->declare_parameter<double>("radius_px", 0.);
++  if (!(radius_px > 0. && std::isfinite(radius_px))) return 1;
++  wait_for_ball();
++  auto sub = node->create_subscription<geometry_msgs::msg::PointStamped>("/ball_detection", 1, cv_cb);
+@@ -678,0 +718,29 @@
++  auto gains = node->create_publisher<geometry_msgs::msg::Twist>("/ball_ui/pid_state", 1);
++  auto gains_timer = node->create_wall_timer(std::chrono::milliseconds(250), [gains]() {
++    geometry_msgs::msg::Twist msg;
++    msg.linear.x = KpX;
++    msg.linear.y = KiX;
++    msg.linear.z = KdX;
++    msg.angular.x = KpTh;
++    msg.angular.y = KiTh;
++    msg.angular.z = KdTh;
++    gains->publish(msg);
++  });
++  auto status = node->create_publisher<geometry_msgs::msg::Point>("/ball_ui/status", 1);
++  auto status_timer = node->create_wall_timer(std::chrono::milliseconds(50), [status]() {
++    geometry_msgs::msg::Point msg;
++    msg.x = X_center;
++    msg.y = Y_center;
++    msg.z = controller_flag ? 1. : 0.;
++    status->publish(msg);
++  });
 +  auto feedback = node->create_publisher<sensor_msgs::msg::JointState>("/ball_ui/feedback", 1);
 +  auto feedback_timer = node->create_wall_timer(std::chrono::milliseconds(50), [node, feedback]() {
 +    if (!feedback_ready()) return;
@@ -29,6 +77,8 @@
 +    feedback->publish(msg);
 +  });
 +
-@@ -728,0 +753,2 @@
-+      if (!have_target || !feedback_ready() ||
-+          now_tp - last_camera > std::chrono::seconds(1)) break;
+@@ -721,0 +790,2 @@
++    if (now_tp - last_camera > std::chrono::milliseconds(200)) wait_for_ball();
++    if (!controller_flag) last_control_tp = now_tp;
+@@ -728,0 +799 @@
++      if (!feedback_ready()) break;

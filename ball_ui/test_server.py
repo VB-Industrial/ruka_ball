@@ -44,6 +44,19 @@ class Tests(unittest.TestCase):
         other.frame = 'different'
         self.assertIsNone(Controller(self.path, other).offset)
 
+    def test_pid(self):
+        values = [0.00025, 0.00001, 0.00025, 0., 0., 0.]
+        self.assertEqual(self.c.state()['pid'], values)
+        for bad in ([], [0]*5, [None]*6, [float('nan')]*6, [True]*6):
+            self.assertEqual(self.send('pid', values=bad), 'invalid')
+        values[2] = .00026
+        self.assertIsNone(self.send('pid', values=values))
+        self.run_ticks(1)
+        self.assertEqual(self.c.state()['actualPid'], values)
+        self.assertEqual(Controller(self.path, Fixture()).pid, values)
+        self.send('calibrate')
+        self.assertEqual(self.send('pid', values=values), 'busy')
+
     def test_demo(self):
         self.assertEqual(self.send('demo'), 'busy')
         self.send('calibrate')
@@ -116,9 +129,9 @@ class HardwareTests(unittest.TestCase):
         from unittest.mock import Mock
         import signal
         from hardware import Arm
-        m = Mock(feeding=False, loss=False)
+        m = Mock()
         live = dict(ros=True, observation='stopped', joints=[0]*6, valid=True,
-                    pixels=[320, 240], filtered=[240, 320], speed=0, sample=1, stream=True)
+                    engaged=True, applied=[240,320], pixels=[320, 240], filtered=[240, 320], speed=0, sample=1, stream=True)
         m.state.return_value = live
         proc = spawn.return_value
         proc.poll.return_value = None
@@ -131,7 +144,19 @@ class HardwareTests(unittest.TestCase):
             self.assertEqual(c.mode, 'stabilizing')
             c.command(dict(op='manual', revision=c.revision, point=[4, -2]))
             m.publish.assert_called_with([250, 315])
-            live['valid'] = False
+            live.update(valid=False, engaged=False)
+            c.tick()
+            self.assertEqual(c.mode, 'waiting')
+            with patch('server.time.monotonic', return_value=1e10):
+                c.tick()
+                self.assertEqual(c.mode, 'waiting')
+            proc.send_signal.assert_not_called()
+            live.update(valid=True, engaged=True, sample=2)
+            c.tick()
+            c.tick()
+            self.assertEqual(c.mode, 'stabilizing')
+            spawn.assert_called_once()
+            c.command(dict(op='stop'))
             c.tick()
             proc.send_signal.assert_called_once_with(signal.SIGINT)
-            self.assertEqual(c.error, 'lost')
+            self.assertEqual(c.mode, 'stopped')
