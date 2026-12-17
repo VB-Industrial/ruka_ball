@@ -1,0 +1,21 @@
+[Unit]
+Description=Ball camera coordinates for ROS 2 Jazzy
+After=network.target
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+User=pi
+SupplementaryGroups=video
+WorkingDirectory=/home/pi
+ExecStart=/bin/bash -c "source /opt/ros/jazzy/setup.bash && exec /usr/bin/python3 -u /home/pi/cv_ws/src/new_ball_det_hough.py"
+Restart=always
+RestartSec=4
+KillSignal=SIGINT
+TimeoutStopSec=10
+StandardOutput=null
+StandardError=journal
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=multi-user.target
