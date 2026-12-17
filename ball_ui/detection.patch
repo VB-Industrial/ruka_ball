@@ -2,12 +2,28 @@
 +++ new_ball_det_hough.py
 @@ -115,0 +116 @@
 +    detection_pub = node.create_publisher(PointStamped, "/ball_detection", 1)
-@@ -175,0 +177,8 @@
+@@ -127,0 +129 @@
++    misses = 0
+@@ -142,0 +145,2 @@
++        # After sustained loss, use the detector's original first-frame search.
++        previous = prev_center.point if misses < 6 else PointStamped().point
+@@ -146,2 +150,2 @@
+-            prev_center.point.x,
+-            prev_center.point.y,
++            previous.x,
++            previous.y,
+@@ -155,2 +159,2 @@
+-                prev_center.point.x,
+-                prev_center.point.y,
++                previous.x,
++                previous.y,
+@@ -175,0 +180,9 @@
 +        # Separate UI diagnostics. Keep /ball_center completely unchanged.
 +        detection = PointStamped()
 +        detection.header = center.header
 +        detection.point.x = center.point.x
 +        detection.point.y = center.point.y
 +        accepted = best is not None and filtered_x == new_x and filtered_y == new_y
++        misses = 0 if accepted else misses + 1
 +        detection.point.z = 1.0 if accepted else 0.0
 +        detection_pub.publish(detection)

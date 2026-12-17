@@ -1,6 +1,5 @@
 """Adapter for the installed Iron ruka_cv node. No controller calculations."""
 import json
-import math
 import os
 import signal
 import subprocess
@@ -20,25 +19,13 @@ def visible(x, y):
 class Workspace:
     center = [0., 0.]
 
-    def __init__(self, camera_center, radius_px):
+    def __init__(self, camera_center, radius_px=None):
         x, y = camera_center
-        if not (visible(x, y) and math.isfinite(radius_px) and radius_px > 0):
+        if not visible(x, y):
             raise ValueError('Invalid center or workspace')
         self.origin = (y, x)  # cv_cb maps camera y -> regulator x
-        self.radius = radius_px / SCALE
-        self.frame = json.dumps([self.origin, SCALE, radius_px, 'raw-v1'])
-        self.boundary = []
-        for i in range(120):
-            a = math.tau*i/120
-            v = [math.cos(a), math.sin(a)]
-            lo, hi = 0., self.radius
-            for _ in range(24):
-                r = (lo+hi)/2
-                if self.safe([r*u for u in v]):
-                    lo = r
-                else:
-                    hi = r
-            self.boundary.append([lo*u for u in v])
+        self.frame = json.dumps([self.origin, SCALE, 'raw-v2'])
+        self.boundary = [self.from_regulator([v, u]) for u, v in MASK]
 
     def from_regulator(self, xy):
         return [(p-o)/SCALE for p, o in zip(xy, self.origin)]
@@ -48,7 +35,7 @@ class Workspace:
 
     def safe(self, xy):
         y, x = self.to_regulator(xy)
-        return math.hypot(*xy) <= self.radius and visible(x, y)
+        return visible(x, y)
 
 
 class Arm(Workspace):
@@ -81,7 +68,7 @@ class Arm(Workspace):
             '-r', '/goto_x_y:=/ball_ui/goto_x_y',
             '-p', f'center_x:={float(self.origin[0])}',
             '-p', f'center_y:={float(self.origin[1])}',
-            '-p', f'radius_px:={float(self.radius*SCALE)}',
+            '-p', 'kp:=0.00025', '-p', 'ki:=0.00001', '-p', 'kd:=0.00025',
             '-r', '/calibration_enable:=/ball_ui/calibration_enable',
             '-r', '/PID:=/ball_ui/PID'], start_new_session=True)
         self.target = self.center

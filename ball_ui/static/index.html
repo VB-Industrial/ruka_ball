@@ -22,7 +22,7 @@
       <header>
         <span data-t="field"></span><span id="radiusLabel"></span>
       </header>
-      <svg id="plot" viewBox="-145 -124 290 260">
+      <svg id="plot" viewBox="-145 -136 290 272">
         <defs>
           <pattern
             id="grid"
@@ -36,6 +36,7 @@
         <path fill="url(#grid)" d="M-110 -110H110V110H-110Z" />
         <polygon id="bounds" stroke="#d6a848" fill="none" />
         <circle
+          id="demoRadius"
           r="100"
           stroke="#65899c"
           fill="#466f871c"
@@ -49,9 +50,9 @@
         <circle r="3" fill="#8895a2" />
         <text x="121" y="-4">X</text>
         <text x="8" y="-111">Y</text>
-        <text x="-110" y="125">−100</text>
+        <text x="-110" y="10">−100</text>
         <text x="-3" y="125">0</text>
-        <text x="88" y="125">+100</text>
+        <text x="88" y="10">+100</text>
         <g id="ball" visibility="hidden">
           <circle r="8" fill="#e1e9ef" />
           <circle cx="-3" cy="-3" r="2.5" fill="white" />

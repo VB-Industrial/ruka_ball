@@ -119,7 +119,9 @@ class HardwareTests(unittest.TestCase):
         self.assertEqual(w.to_regulator([0, 100]), [240, 570])
         self.assertEqual(w.from_regulator([265, 270]), [10, -20])
         self.assertFalse(w.safe([100, 0]))  # outside camera ROI
-        self.assertFalse(w.safe([0, 101]))  # outside physical limit
+        self.assertTrue(w.safe([0, 101]))  # outside demo, inside mask
+        self.assertFalse(w.safe([0, 120]))
+        self.assertTrue(w.safe(w.from_regulator([429, 540])))
         self.assertTrue(w.safe([0, 100]))
         self.assertTrue(all(w.safe(p) for p in w.boundary))
 

@@ -50,7 +50,7 @@ function translate(lang) {
     .forEach((n) => (n.textContent = t[n.dataset.t]));
   $("gear").ariaLabel = t.settings;
   $("close").ariaLabel = t.close;
-  text("radiusLabel", "R = 100 " + t.mm);
+
   render();
 }
 for (const id of ["ru", "en"])
@@ -176,6 +176,8 @@ function render() {
       " " +
       flag(!!d.offset),
   );
+  text("radiusLabel", t.demo + " · " + (c.radius ?? 100) + " " + t.mm);
+  $("demoRadius").setAttribute("r", c.radius ?? 100);
   $("bounds").setAttribute(
     "points",
     (d.boundary || []).map(([x, y]) => [x, -y]).join(" "),
