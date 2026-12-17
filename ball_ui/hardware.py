@@ -7,7 +7,13 @@ from pathlib import Path
 
 SCALE = 250 / 100
 # Detector ROI in camera pixels. This is only an additional visibility check.
-MASK = [(70, 25), (570, 25), (610, 455), (35, 455)]
+MASK = [
+    (76, 46), (101, 23), (145, 14), (215, 0), (501, 0),
+    (536, 20), (551, 99), (561, 180), (565, 260), (563, 340),
+    (553, 430), (528, 455), (485, 468), (390, 477), (310, 479),
+    (144, 478), (118, 470), (94, 448), (82, 386), (71, 315),
+    (65, 250), (64, 195), (68, 116),
+]
 LAUNCH = ['ros2', 'launch', 'ruka_ball', 'ruka_cv.launch.py']
 
 

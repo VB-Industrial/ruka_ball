@@ -120,10 +120,14 @@ class HardwareTests(unittest.TestCase):
         self.assertEqual(w.to_regulator([0, 100]), [240, 570])
         self.assertEqual(w.from_regulator([265, 270]), [10, -20])
         self.assertFalse(w.safe([100, 0]))  # outside camera ROI
-        self.assertTrue(w.safe([0, 101]))  # outside demo, inside mask
+        self.assertTrue(w.safe([75, 75]))  # outside demo, inside mask
         self.assertFalse(w.safe([0, 120]))
         self.assertTrue(w.safe(w.from_regulator([429, 540])))
-        self.assertTrue(w.safe([0, 100]))
+        self.assertFalse(w.safe([0, 100]))
+        for x, y in [(523, 27), (540, 429), (421, 451), (529, 65)]:
+            self.assertTrue(w.safe(w.from_regulator([y, x])))
+        for x, y in [(600, 450), (40, 452), (561, 30)]:
+            self.assertFalse(w.safe(w.from_regulator([y, x])))
         self.assertTrue(all(w.safe(p) for p in w.boundary))
 
     @patch('hardware.shutil.which', return_value='/opt/ros/iron/bin/ros2')
