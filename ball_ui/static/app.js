@@ -118,7 +118,7 @@ function render() {
   const d = state || {},
     c = d.config || {},
     mode = d.mode;
-  active = ["demo", "stabilizing"].includes(mode) && d.valid;
+  active = ["demo", "stabilizing"].includes(mode) && d.loop;
   editable = ["stopped", "error", "stabilizing"].includes(mode);
   const running = state && !["stopped", "error"].includes(mode);
   text("network", "● " + (state ? t.network : t.offline));
@@ -129,7 +129,7 @@ function render() {
     "alert",
     [
       d.mock ? t.mock : "",
-      mode === "waiting" ? (d.feedback ? t.auto : t.noFeedback) : "",
+      mode === "waiting" ? t.noFeedback : "",
       !state
         ? t.offline
         : !d.available
@@ -144,10 +144,12 @@ function render() {
       .filter(Boolean)
       .join(" · "),
   );
-  names.forEach((name, i) => text("actual" + i, formatGain(d.actualPid?.[i])));
-  $("applyPid").disabled =
-    !["waiting", "stabilizing"].includes(mode) || (!d.mock && !d.actualPid);
+  names.forEach((name, i) =>
+    text("actual" + i, formatGain((d.mock ? d.actualPid : d.lastPid)?.[i])),
+  );
+  $("applyPid").disabled = !["waiting", "stabilizing"].includes(mode);
   if (
+    d.mock &&
     message === "sent" &&
     submitted?.every((v, i) => Math.fround(v) === Math.fround(d.actualPid?.[i]))
   )
@@ -157,8 +159,9 @@ function render() {
   $("power").className = running ? "stop" : "";
   $("power").disabled =
     !d.available || mode === "stopping" || (!running && !!d.blocked);
-  $("calibrate").disabled = !active;
-  $("demo").disabled = !active || !d.offset;
+  $("calibrate").disabled = !active || !(d.valid || d.changing);
+  $("demo").disabled =
+    !active || !d.offset || (mode !== "demo" && !(d.valid || d.changing));
   $("calibrate").classList.toggle("active", mode === "calibrating");
   $("demo").classList.toggle("active", mode === "demo");
   text("demo", mode === "demo" ? t.end : t.demo);

@@ -4,11 +4,13 @@ After=network.target
 
 [Service]
 DynamicUser=yes
+SupplementaryGroups=pi
+Environment=HOME=/var/lib/ball-ui
 StateDirectory=ball-ui
 WorkingDirectory=/var/lib/ball-ui
 Environment=PORT=8070
 Environment=ROS_LOG_DIR=/var/lib/ball-ui/log
-ExecStart=/bin/bash -c "source /opt/ros/iron/setup.bash; exec /usr/bin/python3 /opt/ball-ui/server.py --port $$PORT"
+ExecStart=/bin/bash -c "source /opt/ros/iron/setup.bash; source /home/pi/ws_moveit/install/ruka_ball/share/ruka_ball/local_setup.bash; exec /usr/bin/python3 /opt/ball-ui/server.py --port $$PORT"
 KillMode=mixed
 Restart=on-failure
 NoNewPrivileges=yes

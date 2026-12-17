@@ -22,35 +22,35 @@ class Monitor:
         if 'graph' not in fresh:
             return dict(ros=False, observation='unknown')
         seen = fresh['graph']
-        data = dict(ros=True, camera='camera' in fresh or 'detection' in fresh,
+        data = dict(ros=True, camera='camera' in fresh, pixels=fresh.get('camera'),
+                    changing='movement' in fresh, duplicate=seen > 1,
                     observation='external' if seen else 'stopped')
-        if 'detection' in fresh:
-            data['valid'] = fresh['detection'] is not None
-            data['pixels'] = fresh['detection']
-        if 'joints' in fresh:
-            data['joints'] = fresh['joints']
-        data['duplicate'] = seen > 1
-        if 'gains' in fresh:
-            data['actualPid'] = fresh['gains']
-        if 'status' in fresh:
-            x, y, active = fresh['status']
-            data['engaged'] = active == 1.
-            data['applied'] = [x, y]
-        if seen:
-            data['stream'] = 'twist' in fresh
-            data['joint45'] = fresh.get('joint45')
-            if data['stream']:
-                data['filtered'], data['speed'], data['sample'] = fresh['twist']
+        with self.lock:
+            if 'lastPid' in self.samples:
+                data['lastPid'] = self.samples['lastPid'][1]
+        data['stream'] = 'twist' in fresh
+        data['joint45'] = fresh.get('joint45')
+        if data['stream']:
+            data['filtered'], data['speed'], data['sample'] = fresh['twist']
         return data
+
+    def camera(self, pixels):
+        # The stock detector repeats the last point when tracking is lost.
+        # A change is evidence of an update, not proof of detection.
+        now = time.monotonic()
+        with self.lock:
+            last = self.samples.get('camera')
+            if last and now-last[0] < 1 and last[1] != pixels:
+                self.samples['movement'] = now, True
+            self.samples['camera'] = now, pixels
 
     def prepare(self):
         with self.lock:
-            self.samples.pop('twist', None)
-            self.samples.pop('status', None)
-            self.samples.pop('joints', None)
+            for name in ('twist', 'lastPid', 'joint45'):
+                self.samples.pop(name, None)
 
     def connected(self):
-        return self.goal.get_subscription_count() == 1
+        return self.goal.get_subscription_count() >= 1
 
     def publish(self, xy):
         from geometry_msgs.msg import Point
@@ -58,12 +58,13 @@ class Monitor:
 
     def publish_pid(self, gains):
         from geometry_msgs.msg import Twist
-        if self.pid.get_subscription_count() != 1:
+        if self.pid.get_subscription_count() < 1:
             return False
         msg = Twist()
         msg.linear.x, msg.linear.y, msg.linear.z = map(float, gains[:3])
         msg.angular.x, msg.angular.y, msg.angular.z = map(float, gains[3:])
         self.pid.publish(msg)
+        self.update("lastPid", gains)
         return True
 
     def run(self):
@@ -79,31 +80,14 @@ class Monitor:
             executor = SingleThreadedExecutor()
             executor.add_node(node)
 
-            self.pid = node.create_publisher(Twist, '/ball_ui/PID', 1)
+            self.pid = node.create_publisher(Twist, '/PID', 1)
 
-            def gains(msg):
-                values = [msg.linear.x, msg.linear.y, msg.linear.z,
-                          msg.angular.x, msg.angular.y, msg.angular.z]
-                if all(math.isfinite(v) for v in values):
-                    self.update('gains', values)
-
-            node.create_subscription(Twist, '/ball_ui/pid_state', gains, qos)
-            self.goal = node.create_publisher(Point, '/ball_ui/goto_x_y', 1)
-            node.create_subscription(Point, '/ball_ui/status',
-                                     lambda msg: self.update('status', (msg.x, msg.y, msg.z)), qos)
+            self.goal = node.create_publisher(Point, '/goto_x_y', 1)
 
             def detection(msg):
                 p = msg.point
-                valid = msg.header.frame_id == 'camera' and p.z == 1 and all(
-                    math.isfinite(x) for x in (p.x, p.y))
-                self.update('detection', [p.x, p.y] if valid else None)
-
-            def feedback(msg):
-                if (list(msg.name) == list('123456') and len(msg.position) == 6
-                        and all(math.isfinite(x) for x in msg.position)):
-                    self.update('joints', list(map(math.degrees, msg.position)))
-
-            node.create_subscription(JointState, '/ball_ui/feedback', feedback, qos)
+                if math.isfinite(p.x) and math.isfinite(p.y):
+                    self.camera([p.x, p.y])
 
             def angles(msg):
                 if list(msg.name) == ['x_4', 'y_5'] and len(msg.position) == 2:
@@ -117,9 +101,7 @@ class Monitor:
                     if math.isfinite(speed):
                         self.update('twist', ([p.x, p.y], speed, time.monotonic()))
 
-            node.create_subscription(PointStamped, '/ball_center',
-                                     lambda _: self.update('camera', True), qos)
-            node.create_subscription(PointStamped, '/ball_detection', detection, qos)
+            node.create_subscription(PointStamped, '/ball_center', detection, qos)
             node.create_subscription(JointState, '/joint_state', angles, qos)
             node.create_subscription(TwistStamped, '/ball_twist', twist, qos)
             while rclpy.ok() and not self.done.is_set():

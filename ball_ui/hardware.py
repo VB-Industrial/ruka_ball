@@ -1,6 +1,6 @@
 """Adapter for the installed Iron ruka_cv node. No controller calculations."""
 import json
-import os
+import shutil
 import signal
 import subprocess
 from pathlib import Path
@@ -8,7 +8,7 @@ from pathlib import Path
 SCALE = 250 / 100
 # Detector ROI in camera pixels. This is only an additional visibility check.
 MASK = [(70, 25), (570, 25), (610, 455), (35, 455)]
-BINARY = '/opt/ball-ui/ruka_cv'
+LAUNCH = ['ros2', 'launch', 'ruka_ball', 'ruka_cv.launch.py']
 
 
 def visible(x, y):
@@ -24,7 +24,7 @@ class Workspace:
         if not visible(x, y):
             raise ValueError('Invalid center or workspace')
         self.origin = (y, x)  # cv_cb maps camera y -> regulator x
-        self.frame = json.dumps([self.origin, SCALE, 'raw-v2'])
+        self.frame = json.dumps([self.origin, SCALE, 'stock-v1'])
         self.boundary = [self.from_regulator([v, u]) for u, v in MASK]
 
     def from_regulator(self, xy):
@@ -50,7 +50,7 @@ class Arm(Workspace):
             return 'hardware'
         if data['observation'] == 'external' and self.process is None:
             return 'external'
-        if not os.access(BINARY, os.X_OK):
+        if not shutil.which('ros2'):
             return 'missing'
         return None
 
@@ -64,18 +64,11 @@ class Arm(Workspace):
                 for p in Path('/proc').glob('[0-9]*/comm') if p.exists()):
             return 'external'
         self.monitor.prepare()
-        self.process = subprocess.Popen([BINARY, '--ros-args',
-            '-r', '/goto_x_y:=/ball_ui/goto_x_y',
-            '-p', f'center_x:={float(self.origin[0])}',
-            '-p', f'center_y:={float(self.origin[1])}',
-            '-p', 'kp:=0.00025', '-p', 'ki:=0.00001', '-p', 'kd:=0.00025',
-            '-r', '/calibration_enable:=/ball_ui/calibration_enable',
-            '-r', '/PID:=/ball_ui/PID'], start_new_session=True)
-        self.target = self.center
+        self.process = subprocess.Popen(LAUNCH, start_new_session=True)
+        self.target = None  # The launch file owns the initial setpoint.
 
     def set_target(self, point):
-        live = self.monitor.state()
-        if (self.blocked(live) or not live.get('engaged') or not live.get('valid')
+        if (self.process is None or self.process.poll() is not None
                 or not self.safe(point) or not self.monitor.connected()):
             raise RuntimeError('No target receiver or outside workspace')
         self.monitor.publish(self.to_regulator(point))
@@ -84,29 +77,23 @@ class Arm(Workspace):
     def stop(self):
         p = self.process
         if p is not None and p.poll() is None:
+            # ros2 launch forwards SIGINT to its own children.
             p.send_signal(signal.SIGINT)
-            try:
-                p.wait(timeout=2)
-            except subprocess.TimeoutExpired:
-                p.terminate()
-                p.wait(timeout=2)
+            p.wait(timeout=15)
         self.process = None
         self.target = None
+        self.monitor.prepare()
 
     def read(self):
+        if self.process is None or self.process.poll() is not None:
+            return dict(reason='hardware')
         d = self.monitor.state()
-        reason = self.blocked(d)
-        if reason:
-            return dict(reason=reason)
-        if self.process is None or self.process.poll() is not None or d.get('duplicate'):
-            return dict(reason='hardware')
-        if 'engaged' not in d or not self.monitor.connected():
-            return dict(waiting=True)
-        if not d['engaged'] or not d.get('stream') or not d.get('valid'):
-            self.target = self.center
-            return dict(standby=True, loop=False, feedback=bool(d.get('joints')))
-        if not d.get('joints'):
-            return dict(reason='hardware')
-        self.target = self.from_regulator(d['applied'])
+        if d.get('duplicate'):
+            return dict(reason='external')
+        if not d.get('ros') or not d.get('stream') or not d.get('camera'):
+            return dict(standby=True)
+        if not self.monitor.connected():
+            return dict(standby=True)
         return dict(position=self.from_regulator(d['filtered']), target=self.target,
-                    speed=d['speed']/SCALE, sample=d['sample'], valid=True, loop=True)
+                    speed=d['speed']/SCALE, sample=d['sample'], loop=True,
+                    changing=d.get('changing', False))

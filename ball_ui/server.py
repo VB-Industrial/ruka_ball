@@ -103,7 +103,7 @@ class Controller:
             self.device.set_target(point)
         except Exception:
             logging.exception('Target failed')
-            self.fail('hardware')
+            self.transition('stabilizing', 'hardware')
             return 'hardware'
         self.data['target'] = point
         self.transition(mode)
@@ -114,7 +114,8 @@ class Controller:
             r = c['radius']*math.sqrt(random.random())
             a = math.tau*random.random()
             p = add(self.offset, [r*math.cos(a), r*math.sin(a)])
-            if self.device.safe(p) and math.dist(p, self.data['target']) >= c['spacing']:
+            if self.device.safe(p) and (not self.data.get('target') or
+                                        math.dist(p, self.data['target']) >= c['spacing']):
                 return self.move(p, 'demo')
         self.transition('stabilizing', 'noPoint')
 
@@ -139,7 +140,7 @@ class Controller:
                 self.device.gains = values
             else:
                 monitor = self.device.monitor
-                if not monitor.state().get('actualPid') or not monitor.publish_pid(values):
+                if not monitor.publish_pid(values):
                     return 'hardware'
             self.save(self.config, self.offset, values)
             self.revision += 1
@@ -159,8 +160,11 @@ class Controller:
         if op == 'start' and idle:
             self.transition('starting')
             return
-        if self.mode not in ('stabilizing', 'demo') or not self.data.get('valid'):
+        if self.mode not in ('stabilizing', 'demo') or not self.data.get('loop'):
             return 'busy'
+        if (op == 'calibrate' or (op == 'demo' and self.mode != 'demo')) and not (
+                self.data.get('valid') or self.data.get('changing')):
+            return 'lost'
         if op == 'calibrate':
             return self.move(self.device.center, 'calibrating')
         if op == 'manual':
@@ -220,10 +224,10 @@ class Controller:
             return
         if d.get('fault') or not d.get('loop') or d.get('ros') is False:
             return self.fail('hardware')
-        if not d.get('valid') or not d.get('position'):
+        if isinstance(self.device, Fixture) and (not d.get('valid') or not d.get('position')):
             return self.fail('lost')
         p = d['position']
-        if not self.device.safe(d['target']) or (not d.get('sample') and not self.device.safe(p)):
+        if isinstance(self.device, Fixture) and (not self.device.safe(d['target']) or not self.device.safe(p)):
             return self.fail('outside')
         velocity = math.dist(p, self.last[1])/(now-self.last[0]) if self.last and self.last[1] else math.inf
         if 'sample' in d:
@@ -235,6 +239,9 @@ class Controller:
         if self.mode == 'ready':
             self.transition('stabilizing')
         if self.mode not in ('calibrating', 'demo'):
+            return
+        if not (d.get('valid') or d.get('changing')) or not d.get('target'):
+            self.transition('stabilizing', 'lost')
             return
         cal = self.mode == 'calibrating'
         c = self.config

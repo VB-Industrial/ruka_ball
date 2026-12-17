@@ -101,15 +101,16 @@ class TelemetryTests(unittest.TestCase):
         monitor = Monitor()
         with patch('monitor.time.monotonic', return_value=0) as clock:
             monitor.update('graph', False)
-            monitor.update('detection', [5, 6])
-            self.assertTrue(monitor.state()['valid'])
-            self.assertNotIn('position', monitor.state())
-            monitor.update('detection', None)
-            self.assertFalse(monitor.state()['valid'])
+            monitor.camera([5, 6])
+            monitor.camera([5, 6])
+            self.assertFalse(monitor.state()['changing'])
+            monitor.camera([6, 6])
+            self.assertTrue(monitor.state()['changing'])
+            self.assertNotIn('valid', monitor.state())
             clock.return_value = 2
             monitor.update('graph', False)
             self.assertFalse(monitor.state()['camera'])
-            self.assertNotIn('pixels', monitor.state())
+            self.assertIsNone(monitor.state()['pixels'])
 
 
 class HardwareTests(unittest.TestCase):
@@ -125,15 +126,14 @@ class HardwareTests(unittest.TestCase):
         self.assertTrue(w.safe([0, 100]))
         self.assertTrue(all(w.safe(p) for p in w.boundary))
 
-    @patch('hardware.os.access', return_value=True)
+    @patch('hardware.shutil.which', return_value='/opt/ros/iron/bin/ros2')
     @patch('hardware.subprocess.Popen')
     def test_lifecycle(self, spawn, access):
         from unittest.mock import Mock
         import signal
         from hardware import Arm
         m = Mock()
-        live = dict(ros=True, observation='stopped', joints=[0]*6, valid=True,
-                    engaged=True, applied=[240,320], pixels=[320, 240], filtered=[240, 320], speed=0, sample=1, stream=True)
+        live = dict(ros=True, observation='stopped', camera=True, changing=True, pixels=[320, 240], filtered=[240, 320], speed=0, sample=1, stream=True)
         m.state.return_value = live
         proc = spawn.return_value
         proc.poll.return_value = None
@@ -144,20 +144,26 @@ class HardwareTests(unittest.TestCase):
             for _ in range(4):
                 c.tick()
             self.assertEqual(c.mode, 'stabilizing')
+            self.assertIsNone(c.state()['target'])
+            m.publish.assert_not_called()
+            m.publish_pid.assert_not_called()
             c.command(dict(op='manual', revision=c.revision, point=[4, -2]))
             m.publish.assert_called_with([250, 315])
-            live.update(valid=False, engaged=False)
+            live.update(camera=False)
             c.tick()
             self.assertEqual(c.mode, 'waiting')
             with patch('server.time.monotonic', return_value=1e10):
                 c.tick()
                 self.assertEqual(c.mode, 'waiting')
             proc.send_signal.assert_not_called()
-            live.update(valid=True, engaged=True, sample=2)
+            live.update(camera=True, sample=2)
             c.tick()
             c.tick()
             self.assertEqual(c.mode, 'stabilizing')
-            spawn.assert_called_once()
+            spawn.assert_called_once_with(['ros2', 'launch', 'ruka_ball', 'ruka_cv.launch.py'],
+                                          start_new_session=True)
+            m.publish.assert_called_once()
+            m.publish_pid.assert_not_called()
             c.command(dict(op='stop'))
             c.tick()
             proc.send_signal.assert_called_once_with(signal.SIGINT)
