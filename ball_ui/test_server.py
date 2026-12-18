@@ -136,7 +136,12 @@ class HardwareTests(unittest.TestCase):
         from unittest.mock import Mock
         import signal
         from hardware import Arm
-        m = Mock()
+        from monitor import Monitor
+        m = Monitor()
+        m.connected = Mock(return_value=True)
+        m.publish = Mock()
+        m.publish_pid = Mock()
+        m.state = Mock()
         live = dict(ros=True, observation='stopped', camera=True, changing=True, pixels=[320, 240], filtered=[240, 320], speed=0, sample=1, stream=True)
         m.state.return_value = live
         proc = spawn.return_value
@@ -172,3 +177,64 @@ class HardwareTests(unittest.TestCase):
             c.tick()
             proc.send_signal.assert_called_once_with(signal.SIGINT)
             self.assertEqual(c.mode, 'stopped')
+
+class StockCalibrationTests(unittest.TestCase):
+    def setUp(self):
+        from hardware import Arm
+        from monitor import Monitor
+        from unittest.mock import Mock
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.m = Monitor()
+        self.m.connected = Mock(return_value=True)
+        self.m.publish = Mock()
+        arm = Arm(self.m, camera_center=[312, 237])
+        arm.process = Mock()
+        arm.process.poll.return_value = None
+        self.c = Controller(Path(tmp.name)/'settings.json', arm)
+        self.c.transition('ready')
+        self.sample([200, 200])
+
+    def sample(self, point):
+        self.m.update('graph', 1)
+        self.m.camera([200, 200])
+        self.m.update('twist', (point, 0, self.c.revision + 1))
+        self.c.tick()
+
+    def manual(self, point):
+        return self.c.command(dict(op='manual', revision=self.c.revision, point=point))
+
+    def test_external_zero(self):
+        self.manual([0, 0])
+        self.m.publish.assert_called_once_with([237, 312])
+        old = self.c.revision
+        self.m.calibration_command(0)
+        self.sample([200, 200])
+        self.assertEqual(self.manual([0, 0]), 'busy')
+        self.m.calibration_log('ruka_ball_controller',
+            'Calibration finished. Angle offsets: x=0 rad, y=0 rad | Camera offsets: x=201.250 px, y=198.750 px')
+        self.sample([0, 0])
+        self.sample([5, -10])
+        self.assertEqual(self.c.state()['position'], [2, -4])
+        self.assertEqual(self.c.state()['target'], [0, 0])
+        self.assertEqual(self.c.command(dict(op='manual',revision=old,point=[0,0])), 'stale')
+        self.assertEqual(self.m.publish.call_count, 1)
+        self.manual([0, 0])
+        self.m.publish.assert_called_with([0, 0])
+        self.manual([10, -5])
+        self.m.publish.assert_called_with([25, -12.5])
+        self.m.calibration_log('ruka_ball_controller','Calibration enabled')
+        self.sample([0, 0])
+        self.manual([10, -5])
+        self.m.publish.assert_called_with([25, -12.5])
+        self.c.command(dict(op='stop'))
+        self.c.tick()
+        self.assertIsNone(self.c.state()['offset'])
+        self.assertIsNone(self.m.calibration()[1])
+
+    def test_calibration_does_not_send_goal(self):
+        from unittest.mock import Mock
+        self.m.request_calibration = Mock(return_value=True)
+        self.c.command(dict(op='calibrate',revision=self.c.revision))
+        self.m.request_calibration.assert_called_once()
+        self.m.publish.assert_not_called()

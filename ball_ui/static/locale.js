@@ -1,4 +1,8 @@
 const ru = {
+  finishCal: "Задать ноль",
+  beginCal: "Начать калибровку",
+  awaitZero: "Жду подтверждения ноды",
+  originPx: "Ноль X/Y регулятора, пикс.",
   general: "Общие",
   linear: "Шарик · linear",
   angular: "Платформа · angular",
@@ -85,6 +89,10 @@ const ru = {
   demoTimeout: "Цель не достигнута вовремя",
 };
 const en = {
+  finishCal: "Set zero",
+  beginCal: "Start calibration",
+  awaitZero: "Waiting for node confirmation",
+  originPx: "Controller origin X/Y, px",
   general: "General",
   linear: "Ball · linear",
   angular: "Platform · angular",

@@ -129,7 +129,7 @@ function render() {
     "alert",
     [
       d.mock ? t.mock : "",
-      mode === "waiting" ? t.noFeedback : "",
+      d.pending ? t.awaitZero : mode === "waiting" ? t.noFeedback : "",
       !state
         ? t.offline
         : !d.available
@@ -159,21 +159,24 @@ function render() {
   $("power").className = running ? "stop" : "";
   $("power").disabled =
     !d.available || mode === "stopping" || (!running && !!d.blocked);
-  $("calibrate").disabled = !active || !(d.valid || d.changing);
+  text(
+    "calibrate",
+    d.mock || !running ? t.calibrate : d.collecting ? t.finishCal : t.beginCal,
+  );
+  $("calibrate").disabled = !active || !!d.pending;
   $("demo").disabled =
     !active || !d.offset || (mode !== "demo" && !(d.valid || d.changing));
   $("calibrate").classList.toggle("active", mode === "calibrating");
   $("demo").classList.toggle("active", mode === "demo");
   text("demo", mode === "demo" ? t.end : t.demo);
   $("save").disabled = !editable;
+  $("reset").hidden = !d.mock;
   $("reset").disabled = !editable || !d.offset;
   text(
     "zero",
-    t.zero +
-      " · " +
-      fmt(d.offset) +
-      " " +
-      t.mm +
+    (d.mock
+      ? t.zero + " · " + fmt(d.offset) + " " + t.mm
+      : t.originPx + " · " + fmt(d.cameraZero)) +
       " · " +
       t.cal +
       " " +
@@ -181,6 +184,16 @@ function render() {
   );
   text("radiusLabel", t.demo + " · " + (c.radius ?? 100) + " " + t.mm);
   $("demoRadius").setAttribute("r", c.radius ?? 100);
+  // Keep the entire camera polygon visible when the native zero shifts.
+  const extent = Math.max(
+    136,
+    ...(d.boundary || []).flat().map((x) => Math.abs(x) + 10),
+  );
+  const width = Math.max(145, extent);
+  $("plot").setAttribute(
+    "viewBox",
+    [-width, -extent, width * 2, extent * 2].join(" "),
+  );
   $("bounds").setAttribute(
     "points",
     (d.boundary || []).map(([x, y]) => [x, -y]).join(" "),
@@ -289,7 +302,7 @@ $("plot").onclick = (e) => {
   const p = new DOMPoint(e.clientX, e.clientY).matrixTransform(
     $("plot").getScreenCTM().inverse(),
   );
-  send("manual", { point: [p.x, -p.y] });
+  send("manual", { point: Math.hypot(p.x, p.y) <= 3 ? [0, 0] : [p.x, -p.y] });
 };
 $("power").onclick = () =>
   send($("power").classList.contains("stop") ? "stop" : "start");
@@ -307,6 +320,7 @@ $("gear").onclick = () => {
   );
   $("fields").replaceChildren();
   for (const [k, v] of Object.entries(state?.config || {})) {
+    if (!state.mock && ["duration", "precision", "limit"].includes(k)) continue;
     const unit = ["radius", "tolerance", "spacing", "precision"].includes(k)
       ? t.mm
       : k === "speed"
@@ -336,9 +350,12 @@ $("gear").onclick = () => {
 document.querySelector("form").onsubmit = (e) => {
   e.preventDefault();
   send("save", {
-    config: Object.fromEntries(
-      [...new FormData(e.target)].map(([k, v]) => [k, Number(v)]),
-    ),
+    config: {
+      ...state.config,
+      ...Object.fromEntries(
+        [...new FormData(e.target)].map(([k, v]) => [k, Number(v)]),
+      ),
+    },
   });
 };
 translate(t);

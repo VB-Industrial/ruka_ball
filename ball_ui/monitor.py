@@ -1,6 +1,7 @@
 """ROS telemetry and target bridge. Camera measurements go directly to ruka_cv."""
 import logging
 import math
+import re
 import threading
 import time
 
@@ -9,7 +10,45 @@ class Monitor:
     def __init__(self):
         self.samples = {}
         self.done = threading.Event()
-        self.lock = threading.Lock()
+        self.lock = threading.RLock()
+        self.prepare()
+
+    def calibration_command(self, value):
+        # A request alone does not establish a new origin.
+        with self.lock:
+            if value == 0 and self.collecting:
+                self.pending = True
+
+    def calibration_log(self, name, message):
+        if name != 'ruka_ball_controller':
+            return
+        with self.lock:
+            if message == 'Calibration enabled':
+                self.collecting = True
+                self.pending = False
+                return
+            if not message.startswith('Calibration finished.'):
+                return
+            found = re.search(r'Camera offsets: x=(-?\d+(?:\.\d+)?) px, y=(-?\d+(?:\.\d+)?) px', message)
+            self.pending = True
+            if found:
+                self.zero = tuple(map(float, found.groups()))
+                self.collecting = self.pending = False
+                self.generation += 1
+                self.samples.pop('twist', None)
+
+    def calibration(self):
+        with self.lock:
+            return self.generation, self.zero, self.collecting, self.pending
+
+    def request_calibration(self):
+        from std_msgs.msg import Int16
+        with self.lock:
+            if self.pending or self.calibration_pub.get_subscription_count() < 2:
+                return False
+            self.calibration_pub.publish(Int16(data=0 if self.collecting else 1))
+            self.pending = True
+            return True
 
     def update(self, name, value):
         with self.lock:
@@ -46,6 +85,10 @@ class Monitor:
 
     def prepare(self):
         with self.lock:
+            self.zero = None
+            self.collecting = True  # start_calibration() in stock main()
+            self.pending = False
+            self.generation = 0
             for name in ('twist', 'lastPid', 'joint45'):
                 self.samples.pop(name, None)
 
@@ -80,6 +123,14 @@ class Monitor:
             executor = SingleThreadedExecutor()
             executor.add_node(node)
 
+            from rcl_interfaces.msg import Log
+            from std_msgs.msg import Int16
+            # Volatile subscriptions avoid replaying another process's offset.
+            node.create_subscription(Log, '/rosout',
+                                     lambda msg: self.calibration_log(msg.name, msg.msg), 100)
+            node.create_subscription(Int16, '/calibration_enable',
+                                     lambda msg: self.calibration_command(msg.data), 10)
+            self.calibration_pub = node.create_publisher(Int16, '/calibration_enable', 1)
             self.pid = node.create_publisher(Twist, '/PID', 1)
 
             self.goal = node.create_publisher(Point, '/goto_x_y', 1)

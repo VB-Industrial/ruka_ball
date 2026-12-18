@@ -63,6 +63,7 @@ class Controller:
         self.pid = PID_PRESET.copy()
         self.config = DEFAULT.copy()
         self.offset = None
+        self.native = device is not None and not isinstance(device, Fixture)
         self.last = None
         self.revision = random.getrandbits(42)
         if path.exists():
@@ -74,7 +75,7 @@ class Controller:
 
     def save(self, config, offset, pid=None):
         tmp = self.path.with_suffix('.tmp')
-        tmp.write_text(json.dumps(dict(config=config, offset=offset, pid=pid or self.pid,
+        tmp.write_text(json.dumps(dict(config=config, offset=None if self.native else offset, pid=pid or self.pid,
                                        frame=self.device.frame if self.device else None)))
         tmp.replace(self.path)
         self.config, self.offset = config, offset
@@ -145,6 +146,8 @@ class Controller:
             self.save(self.config, self.offset, values)
             self.revision += 1
             return
+        if op == 'reset' and self.native:
+            return 'busy'
         if op in ('reset', 'save') and (idle or self.mode == 'stabilizing'):
             c = msg['config'] if op == 'save' else self.config
             if (c.keys() != DEFAULT.keys() or
@@ -162,6 +165,11 @@ class Controller:
             return
         if self.mode not in ('stabilizing', 'demo') or not self.data.get('loop'):
             return 'busy'
+        if self.native and op == 'calibrate':
+            if not self.device.monitor.request_calibration():
+                return 'busy'
+            self.transition('waiting')
+            return
         if (op == 'calibrate' or (op == 'demo' and self.mode != 'demo')) and not (
                 self.data.get('valid') or self.data.get('changing')):
             return 'lost'
@@ -182,6 +190,8 @@ class Controller:
 
     def fail(self, reason):
         self.device.stop()
+        if self.native:
+            self.offset = None
         self.data = {}
         self.last = None
         self.transition('error', reason)
@@ -191,6 +201,8 @@ class Controller:
             return
         if self.mode == 'stopping':
             self.device.stop()
+            if self.native:
+                self.offset = None
             self.last = None
             self.data = {}
             self.transition('stopped')
@@ -207,7 +219,14 @@ class Controller:
             if time.monotonic()-self.begin > 10:
                 return self.fail('hardware')
         now = time.monotonic()
+        previous = self.data
         self.data = d = self.device.read()
+        if self.native and 'generation' in d:
+            self.offset = d.pop('nativeOffset')
+            if (previous.get('generation', 0) != d['generation'] or
+                    previous.get('collecting', True) != d['collecting']):
+                self.transition('waiting' if d.get('standby') else 'ready')
+                self.last = None
         if d.get('reason'):
             return self.fail(d['reason'])
         if d.get('standby'):

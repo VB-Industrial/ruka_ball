@@ -50,6 +50,9 @@ class Arm(Workspace):
         self.monitor = monitor
         self.process = None
         self.target = None
+        self.frame = None  # Native offsets belong to one controller process.
+        self.generation = 0
+        self.offset = None
 
     def blocked(self, data):
         if not data.get('ros'):
@@ -71,13 +74,23 @@ class Arm(Workspace):
             return 'external'
         self.monitor.prepare()
         self.process = subprocess.Popen(LAUNCH, start_new_session=True)
-        self.target = None  # The launch file owns the initial setpoint.
+        self.target = None  # START never publishes a target.
+        self.generation = 0
+        self.offset = None
 
     def set_target(self, point):
         if (self.process is None or self.process.poll() is not None
                 or not self.safe(point) or not self.monitor.connected()):
             raise RuntimeError('No target receiver or outside workspace')
-        self.monitor.publish(self.to_regulator(point))
+        with self.monitor.lock:
+            generation, _, _, pending = self.monitor.calibration()
+            if pending or generation != self.generation:
+                raise RuntimeError('Controller frame changed')
+            # point is in workspace mm. After stock calibration the controller
+            # itself subtracts camera_offset from each measurement.
+            xy = self.to_regulator(point) if self.offset is None else [
+                (p-o)*SCALE for p, o in zip(point, self.offset)]
+            self.monitor.publish(xy)
         self.target = point
 
     def stop(self):
@@ -88,18 +101,32 @@ class Arm(Workspace):
             p.wait(timeout=15)
         self.process = None
         self.target = None
+        self.generation = 0
+        self.offset = None
         self.monitor.prepare()
 
     def read(self):
         if self.process is None or self.process.poll() is not None:
             return dict(reason='hardware')
-        d = self.monitor.state()
+        with self.monitor.lock:
+            generation, zero, collecting, pending = self.monitor.calibration()
+            d = self.monitor.state()
+        if generation != self.generation:
+            self.generation = generation
+            self.offset = self.from_regulator(zero)
+            self.target = self.offset
+        meta = dict(collecting=collecting, pending=pending, cameraZero=zero,
+                    generation=generation, nativeOffset=self.offset)
         if d.get('duplicate'):
             return dict(reason='external')
         if not d.get('ros') or not d.get('stream') or not d.get('camera'):
-            return dict(standby=True)
+            return dict(standby=True, **meta)
         if not self.monitor.connected():
-            return dict(standby=True)
-        return dict(position=self.from_regulator(d['filtered']), target=self.target,
+            return dict(standby=True, **meta)
+        if pending or (self.offset is not None and not self.safe(self.offset)):
+            return dict(standby=True, **meta)
+        position = self.from_regulator(d['filtered']) if self.offset is None else [
+            v/SCALE+o for v, o in zip(d['filtered'], self.offset)]
+        return dict(position=position, target=self.target, **meta,
                     speed=d['speed']/SCALE, sample=d['sample'], loop=True,
                     changing=d.get('changing', False))
